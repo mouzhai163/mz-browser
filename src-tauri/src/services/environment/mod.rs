@@ -2,6 +2,7 @@ pub mod kernel;
 pub mod launch_runtime;
 pub mod permanent_delete;
 pub mod position_manager;
+pub mod proxy_chain;
 pub mod status_manager;
 
 use crate::core::error::Result;

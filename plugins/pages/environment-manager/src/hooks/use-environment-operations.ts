@@ -23,7 +23,10 @@ import {
   permanentDeleteEnvironment,
   batchPermanentDeleteEnvironments,
 } from '../api';
-import { removeEnvironmentLocalProxyBinding } from '../../../../services/store/src';
+import {
+  removeEnvironmentLocalProxyBinding,
+  setEnvironmentFrontProxy,
+} from '../../../../services/store/src';
 import {
   type KernelPrepareStatusPayload,
   KERNEL_PREPARE_STATUS_EVENT,
@@ -116,7 +119,14 @@ export function useEnvironmentOperations(onComplete?: () => void): UseEnvironmen
       return {} as Environment;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(message || '启动失败');
+      // 前置节点没开、代理连不上这类问题，处理好后可以直接重试
+      toast.error(message || '启动失败', {
+        duration: 12_000,
+        action: {
+          label: '重试',
+          onClick: () => void startEnvironment(id, displayId).catch(() => undefined),
+        },
+      });
       await refreshStatus(id);
       throw error;
     } finally {
@@ -191,8 +201,14 @@ export function useEnvironmentOperations(onComplete?: () => void): UseEnvironmen
       for (const result of results) {
         if (!result.success) {
           console.error(`Failed to start environment ${result.env_uuid}:`, result.error);
-          toast.error(`启动环境失败: ${result.error}`);
-          continue;
+          const displayId = displayIdsByEnvUuid[result.env_uuid] ?? '';
+          toast.error(`环境 ${displayId} 启动失败：${result.error}`, {
+            duration: 12_000,
+            action: {
+              label: '重试',
+              onClick: () => void startEnvironment(result.env_uuid, displayId).catch(() => undefined),
+            },
+          });
         }
         await refreshStatus(result.env_uuid);
       }
@@ -201,6 +217,8 @@ export function useEnvironmentOperations(onComplete?: () => void): UseEnvironmen
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       toast.error(message || '批量启动失败');
+      // 整批失败时也要把列表里的“启动中”改回来
+      await Promise.all(items.map((item) => refreshStatus(item.envUuid)));
       throw error;
     } finally {
       setSubmitting(false);
@@ -283,8 +301,9 @@ export function useEnvironmentOperations(onComplete?: () => void): UseEnvironmen
   const removeProxyOp = async (environmentId: string): Promise<void> => {
     await removeEnvironmentLocalProxyBinding(environmentId);
     await setEnvironmentProxy({ uuid: environmentId, proxy_uuid: undefined });
+    await setEnvironmentFrontProxy(environmentId, null);
     if (isRunning(environmentId)) {
-      await refreshEnvironmentProxy(environmentId, null);
+      await refreshEnvironmentProxy(environmentId);
     }
     onComplete?.();
   };

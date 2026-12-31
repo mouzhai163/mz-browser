@@ -2,6 +2,7 @@
 export * from './api';
 export * from './runtime';
 export * from './running-envs-store';
+export * from './first-hop-store';
 export * from './types';
 
 const environmentPlugin = {

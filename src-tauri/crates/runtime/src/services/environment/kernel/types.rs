@@ -17,6 +17,9 @@ pub struct BrowserProxyConfigPayload {
     pub bypass_list: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth: Option<std::collections::HashMap<String, BrowserProxyAuthPayload>>,
+    /// 链式代理的第一跳：先连它，再经它连上面的 server。只给运行时用，不会发给浏览器
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<Box<BrowserProxyConfigPayload>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

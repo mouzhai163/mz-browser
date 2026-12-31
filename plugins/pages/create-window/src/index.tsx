@@ -13,7 +13,12 @@ import { transformEnvironmentConfigToWindowConfig } from './utils/environment-to
 import { getTemplate } from '../../system-settings/src/api/templates';
 import { transformTemplateToWindowConfig } from './utils/template-to-config';
 // @ts-ignore - Cross-plugin import
-import { getEnvironmentLocalProxyBindings } from '../../../services/store/src';
+import {
+  getEnvironmentFrontProxies,
+  getEnvironmentLocalProxyBindings,
+  type EnvironmentFrontProxyBindingMap,
+  type EnvironmentLocalProxyBindingMap,
+} from '../../../services/store/src';
 
 const CreateWindowPage: React.FC = () => {
   useTranslation('create-window'); // 注册 i18n namespace
@@ -41,9 +46,10 @@ const CreateWindowPage: React.FC = () => {
   const loadEnvironmentForEdit = async (uuid: string) => {
     setLoading(true);
     try {
-      const [detail, localBindings] = await Promise.all([
+      const [detail, localBindings, frontProxies] = await Promise.all([
         getEnvironment({ uuid }),
-        getEnvironmentLocalProxyBindings().catch(() => ({})),
+        getEnvironmentLocalProxyBindings().catch((): EnvironmentLocalProxyBindingMap => ({})),
+        getEnvironmentFrontProxies().catch((): EnvironmentFrontProxyBindingMap => ({})),
       ]);
       const config = transformEnvironmentConfigToWindowConfig(detail);
       const localBinding = localBindings[uuid];
@@ -52,6 +58,10 @@ const CreateWindowPage: React.FC = () => {
         config.windowInfo.proxyUuids = [];
         config.windowInfo.localProxyNodeNames = [localBinding.node_name];
       }
+      const front = frontProxies[uuid];
+      config.windowInfo.frontProxy = front
+        ? { source: front.source, key: front.key, name: front.name }
+        : null;
       setWindowConfig(config);
 
       // 设置分组和标签（从 detail 中获取，因为后端现在直接返回完整对象）

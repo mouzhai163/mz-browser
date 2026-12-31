@@ -76,6 +76,8 @@ export interface Environment {
   group?: GroupSummary;
   // 代理详情（完整对象）
   proxy?: ProxySummary;
+  // 前置节点（链式代理的第一跳），只有代理 IP 才会带
+  front_proxy?: { source: 'local' | 'remote'; name: string };
   // 标签列表（完整对象列表）
   tags: TagSummary[];
   // 账号列表（完整对象列表）

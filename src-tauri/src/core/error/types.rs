@@ -245,6 +245,10 @@ pub enum Error {
     #[error("[080601] Kernel preparation failed: {0}")]
     KernelPrepareFailed(String),
 
+    /// 080701: 环境的代理用不了，已阻止启动。内容是写给用户看的说明，正式版也原样显示
+    #[error("[080701] {0}")]
+    EnvironmentProxyBlocked(String),
+
     // ==================== Application Lifecycle (09) ====================
     /// 090101: Application initialization failed
     #[error("[090101] Application initialization failed")]
@@ -778,7 +782,11 @@ impl Error {
     ///
     /// - 开发环境：返回完整错误信息（错误码 + 描述）
     /// - 生产环境：只返回错误码
-    pub(super) fn format_for_frontend(&self) -> String {
+    /// - 写给用户看的说明（代理不可用等）两种环境都原样返回
+    pub(crate) fn format_for_frontend(&self) -> String {
+        if let Self::EnvironmentProxyBlocked(message) = self {
+            return message.clone();
+        }
         if cfg!(debug_assertions) {
             self.to_string()
         } else {

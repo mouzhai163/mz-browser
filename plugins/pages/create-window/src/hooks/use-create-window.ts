@@ -23,6 +23,7 @@ import type { GroupItem, TagItem } from '../../../environment-manager/src/api';
 import {
   removeEnvironmentLocalProxyBinding,
   setEnvironmentLocalProxyBinding,
+  setEnvironmentFrontProxy,
   useSettingsDialogStore,
 } from '../../../../services/store/src';
 
@@ -435,12 +436,16 @@ export function useCreateWindow(
         if (isLocalProxyMode) {
           if (localProxyNodeName) {
             await setEnvironmentLocalProxyBinding(editUuid, localProxyNodeName);
+            await setEnvironmentFrontProxy(editUuid, null);
           } else {
             await removeEnvironmentLocalProxyBinding(editUuid);
           }
         } else {
-          await removeEnvironmentLocalProxyBinding(editUuid);
+          // 先存前置节点、最后才解除本地节点：中途失败时环境不会少走一跳
+          const front = windowConfig.windowInfo.frontProxy ?? null;
+          await setEnvironmentFrontProxy(editUuid, proxyUuid ? front : null);
           await setEnvironmentProxy({ uuid: editUuid, proxy_uuid: proxyUuid });
+          await removeEnvironmentLocalProxyBinding(editUuid);
         }
         toast.success(t('actions.updateSuccess') || '窗口更新成功');
         navigate('/');
@@ -477,6 +482,15 @@ export function useCreateWindow(
             }
             return setEnvironmentLocalProxyBinding(result.uuid, nodeName);
           })
+        );
+      }
+      const front = windowConfig.windowInfo.frontProxy;
+      if (!isLocalProxyMode && front) {
+        // 只有分到代理 IP 的环境才加前置节点
+        await Promise.all(
+          results
+            .slice(0, proxyUuids.length)
+            .map((result) => setEnvironmentFrontProxy(result.uuid, front))
         );
       }
       toast.success(

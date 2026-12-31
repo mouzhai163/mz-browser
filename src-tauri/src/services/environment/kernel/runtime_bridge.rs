@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::{fs, io::Write};
 
-use futures::future::try_join_all;
+use futures::future::join_all;
 use tauri::AppHandle;
 
 use crate::app::context::AppContext;
-use crate::core::error::Result;
+use crate::core::error::{Error, Result};
 use crate::domain::environment::{EnvironmentStatus, KernelEngine};
 use crate::infrastructure::runtime::{
     AccountConfig, CookieGroup, EnvironmentCommandRequest, EnvironmentCommandResponse,
@@ -84,7 +84,8 @@ pub async fn batch_launch_environments(
     launch_requests: Vec<BatchLaunchRequest>,
     status_emitter: Option<KernelStatusEmitter>,
 ) -> Result<Vec<BatchLaunchResult>> {
-    let requests = try_join_all(launch_requests.into_iter().map(|request| {
+    // 一个环境准备失败只影响它自己，其他的照常启动
+    let prepared = join_all(launch_requests.into_iter().map(|request| {
         let app = app.clone();
         let status_emitter = status_emitter.clone();
         async move {
@@ -109,12 +110,23 @@ pub async fn batch_launch_environments(
                 Ok(request) => Ok(request),
                 Err(error) => {
                     mark_launch_error(&env_id, status_emitter.as_ref(), &error.to_string()).await;
-                    Err(error)
+                    Err(BatchLaunchResult::failure(env_id, &error))
                 }
             }
         }
     }))
-    .await?;
+    .await;
+    let mut requests = Vec::with_capacity(prepared.len());
+    let mut outcomes = Vec::new();
+    for item in prepared {
+        match item {
+            Ok(request) => requests.push(request),
+            Err(failure) => outcomes.push(failure),
+        }
+    }
+    if requests.is_empty() {
+        return Ok(outcomes);
+    }
 
     let response = AppContext::get()
         .mz_runtime_manager
@@ -133,7 +145,8 @@ pub async fn batch_launch_environments(
                     .await;
                 }
             }
-            Ok(results.into_iter().map(map_batch_launch_result).collect())
+            outcomes.extend(results.into_iter().map(map_batch_launch_result));
+            Ok(outcomes)
         }
         other => Err(format!("mz-runtime 返回了非预期响应: {:?}", other).into()),
     }
@@ -403,13 +416,19 @@ async fn prepare_start_request(
 
     let mut exit_ip = None;
     if let Some(ref mut config) = fingerprint_config {
-        exit_ip = resolve_network_fingerprint(config, proxy.as_ref(), &mut exit_probe).await?;
+        exit_ip = resolve_network_fingerprint(config, proxy.as_ref(), &mut exit_probe)
+            .await
+            .map_err(Error::EnvironmentProxyBlocked)?;
         // Firefox 的 WebRTC“替换”要把候选地址写成出口 IP（Chromium 内核自己处理）
         if engine == KernelEngine::Gecko
             && config.webrtc.as_deref() == Some("replace")
             && exit_ip.is_none()
         {
-            exit_ip = Some(detect_exit_ip(proxy.as_ref(), &mut exit_probe).await?);
+            exit_ip = Some(
+                detect_exit_ip(proxy.as_ref(), &mut exit_probe)
+                    .await
+                    .map_err(Error::EnvironmentProxyBlocked)?,
+            );
         }
     }
 
@@ -528,7 +547,8 @@ async fn prepare_start_request(
     })
 }
 
-/// WebRTC 选“替换”且代理是 SOCKS5 时，内核把 WebRTC 的 UDP 经代理转发（--mz-webrtc-udp-relay）
+/// WebRTC 选“替换”且代理是 SOCKS5 时，内核把 WebRTC 的 UDP 经代理转发（--mz-webrtc-udp-relay）。
+/// 链式代理不转发 UDP，按没有 UDP 处理
 fn webrtc_udp_relay_enabled(
     engine: KernelEngine,
     config: Option<&FingerprintConfig>,
@@ -536,7 +556,7 @@ fn webrtc_udp_relay_enabled(
 ) -> bool {
     engine == KernelEngine::Chromium
         && config.is_some_and(|config| config.webrtc.as_deref() == Some("replace"))
-        && proxy.is_some_and(|proxy| proxy.proxy_type.eq_ignore_ascii_case("socks5"))
+        && proxy.is_some_and(|proxy| proxy.front.is_none() && proxy.proxy_type.eq_ignore_ascii_case("socks5"))
 }
 
 /// "1280,720" -> (1280, 720)
@@ -592,12 +612,15 @@ mod tests {
             proxy_type: kind.into(),
             username: None,
             password: None,
+            front: None,
         };
         let replace = config("replace");
         let socks5 = proxy("SOCKS5");
         assert!(webrtc_udp_relay_enabled(KernelEngine::Chromium, Some(&replace), Some(&socks5)));
         assert!(!webrtc_udp_relay_enabled(KernelEngine::Chromium, Some(&replace), Some(&proxy("http"))));
         assert!(!webrtc_udp_relay_enabled(KernelEngine::Chromium, Some(&replace), None));
+        let chained = ProxyConfig { front: Some(Box::new(proxy("http"))), ..proxy("socks5") };
+        assert!(!webrtc_udp_relay_enabled(KernelEngine::Chromium, Some(&replace), Some(&chained)));
         assert!(!webrtc_udp_relay_enabled(KernelEngine::Chromium, Some(&config("disable")), Some(&socks5)));
         assert!(!webrtc_udp_relay_enabled(KernelEngine::Chromium, Some(&config("real")), Some(&socks5)));
         assert!(!webrtc_udp_relay_enabled(KernelEngine::Chromium, None, Some(&socks5)));

@@ -26,6 +26,7 @@ export const createWindowResources = {
       proxyIp: '代理 IP',
       proxyIpCurrent: '当前',
       noProxy: '未设置代理',
+      frontProxy: '前置节点：{{name}}（先经过它，再到下面的代理 IP）',
       proxyIpActions: {
         buy: '购买',
         select: '选择',
@@ -564,6 +565,7 @@ export const createWindowResources = {
       proxyIp: 'Proxy IP',
       proxyIpCurrent: 'Current',
       noProxy: 'No proxy configured',
+      frontProxy: 'Front node: {{name}} (traffic goes through it before the proxy IP below)',
       proxyIpActions: {
         buy: 'Buy',
         select: 'Select',

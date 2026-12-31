@@ -111,5 +111,6 @@ pub fn init_mz_runtime_background(app_handle: AppHandle) {
         if let Err(error) = ctx.mz_runtime_manager.start_background().await {
             log::warn!("failed to start embedded environment runtime: {}", error);
         }
+        crate::services::environment::proxy_chain::start_monitor(app_handle);
     });
 }

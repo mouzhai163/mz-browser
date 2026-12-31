@@ -1,7 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { invoke } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import {
   Loader2,
@@ -48,17 +47,25 @@ import {
   refreshEnvironmentProxy,
   ProxyItem,
   setEnvironmentProxy,
+  testProxyWithFront,
 } from '../api';
 import {
   getEnvironmentLocalProxyBindings,
   removeEnvironmentLocalProxyBinding,
   setEnvironmentLocalProxyBinding,
+  getEnvironmentFrontProxies,
+  setEnvironmentFrontProxy,
+  type EnvironmentFrontProxyBindingMap,
+  type EnvironmentLocalProxyBindingMap,
+  type FrontProxySelection,
 } from '../../../../services/store/src';
 import {
   getLocalMihomoProxyRecords,
+  isFrontProxyConflict,
   mapLocalMihomoProxyToProxyCandidate,
   type EnvironmentProxyCandidate,
 } from '../utils';
+import { FrontProxySelect } from './front-proxy-select';
 
 interface EnvironmentSelectProxyDialogProps {
   onComplete?: () => void;
@@ -180,6 +187,7 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
     mode: 'remote' | 'local' | null;
     key?: string;
   }>({ mode: null });
+  const [frontProxy, setFrontProxy] = useState<FrontProxySelection | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState<number>(1);
@@ -247,13 +255,21 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
         setInitialSelection({ mode: null });
         setSelectedProxyUuids(createSingleSelection());
         setProxySourceMode('remote');
+        setFrontProxy(null);
         return;
       }
 
-      const bindings = await getEnvironmentLocalProxyBindings().catch(() => ({}));
+      const [bindings, fronts] = await Promise.all([
+        getEnvironmentLocalProxyBindings().catch((): EnvironmentLocalProxyBindingMap => ({})),
+        getEnvironmentFrontProxies().catch((): EnvironmentFrontProxyBindingMap => ({})),
+      ]);
       if (cancelled) {
         return;
       }
+
+      const front = fronts[environment.uuid];
+      setFrontProxy(front ? { source: front.source, key: front.key, name: front.name } : null);
+      setProxyTestResults(new Map());
 
       const binding = bindings[environment.uuid];
       if (binding) {
@@ -318,9 +334,12 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
       return;
     }
 
+    if (proxySourceMode === 'remote' && isFrontProxyConflict(frontProxy, selectedProxyUuids)) {
+      toast.warning(t('dialog.proxy.front.conflictError'));
+      return;
+    }
+
     const nextProxyUuid = selectedSingleProxyUuid || undefined;
-    const proxyChanged =
-      initialSelection.mode !== proxySourceMode || initialSelection.key !== nextProxyUuid;
     const nextProxy = currentProxies.find((proxy) => proxy.uuid === nextProxyUuid);
 
     setSubmitting(true);
@@ -333,22 +352,33 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
         }
 
         await setEnvironmentLocalProxyBinding(environment.uuid, localNodeName);
+        await setEnvironmentFrontProxy(environment.uuid, null);
       } else {
-        await removeEnvironmentLocalProxyBinding(environment.uuid);
+        // 先存前置节点、最后才解除本地节点：中途失败时环境不会少走一跳
+        await setEnvironmentFrontProxy(environment.uuid, frontProxy);
         await setEnvironmentProxy({
           uuid: environment.uuid,
           proxy_uuid: nextProxyUuid,
         });
+        await removeEnvironmentLocalProxyBinding(environment.uuid);
       }
 
-      if (proxyChanged && runningEnvsStore.isRunning(environment.uuid)) {
-        await refreshEnvironmentProxy(environment.uuid, nextProxy ?? null);
+      // 设置已经存好了；运行中的浏览器切换时有问题只提醒，不当成保存失败
+      let problem: string | null = null;
+      if (runningEnvsStore.isRunning(environment.uuid)) {
+        await refreshEnvironmentProxy(environment.uuid).catch((error) => {
+          problem = error instanceof Error ? error.message : String(error);
+        });
       }
       dialogStore.closeSelectProxyDialog();
-      toast.success(t('dialog.proxy.saveSuccess'));
+      if (problem) {
+        toast.warning(problem);
+      } else {
+        toast.success(t('dialog.proxy.saveSuccess'));
+      }
       onComplete?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t('dialog.proxy.saveFailed'));
+      toast.error(e instanceof Error ? e.message : String(e) || t('dialog.proxy.saveFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -362,23 +392,9 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
     // 设置为检测中状态
     setProxyTestResults(prev => new Map(prev).set(proxy.uuid, { status: 'testing' }));
 
+    const front = proxy.source === 'remote' ? frontProxy : null;
     try {
-      const result = await invoke<{
-        success: boolean;
-        ip_info?: { ip: string; country: string; country_code: string };
-        latency_ms?: number;
-        error?: string;
-      }>('test_proxy', {
-        config: {
-          proxy_type: proxy.proxy_type,
-          host: proxy.host,
-          port: proxy.port,
-          username: proxy.username || null,
-          password: proxy.password
-            ? { value: proxy.password, encrypted: false }
-            : null,
-        },
-      });
+      const result = await testProxyWithFront(proxy, front);
 
       if (result.success && result.ip_info) {
         // 更新为健康状态
@@ -390,7 +406,10 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
           latency: result.latency_ms,
         }));
       } else {
-        // 更新为不健康状态
+        // 更新为不健康状态；链式代理说明断在哪一跳
+        if (front && result.error) {
+          toast.error(result.error);
+        }
         setProxyTestResults(prev => new Map(prev).set(proxy.uuid, {
           status: 'unhealthy',
           error: result.error || '连接失败',
@@ -474,6 +493,7 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
                 {getProxyInfoText(row)}
               </div>
               <span
+                title={testResult?.error}
                 className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium ${statusStyle.bg} ${statusStyle.text}`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
@@ -556,7 +576,7 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
         ),
       },
     ],
-    [t, proxyTestResults]
+    [t, proxyTestResults, frontProxy]
   );
 
   const renderPageItems = () => {
@@ -677,6 +697,19 @@ export function EnvironmentSelectProxyDialog({ onComplete }: EnvironmentSelectPr
                 </button>
               </div>
             </div>
+            {proxySourceMode === 'remote' && (
+              <FrontProxySelect
+                value={frontProxy}
+                onChange={(next) => {
+                  setFrontProxy(next);
+                  // 换了前置节点，之前的检测结果就不算数了
+                  setProxyTestResults(new Map());
+                }}
+                localProxies={localProxies}
+                remoteProxies={remoteProxies}
+                excludedUuids={selectedProxyUuids}
+              />
+            )}
             {/* 工具栏：搜索（左上角）+ 检测（右上角） */}
             <div className="flex items-center justify-between gap-2">
               <div className="relative group w-[320px]">

@@ -24,13 +24,61 @@ const LOCAL_PROXY_SCHEME: &str = "http";
 const LOCAL_PROXY_LISTENER_TYPE: &str = "http";
 const LOCAL_PROXY_STATUS_UNKNOWN: &str = "unknown";
 const LOCAL_PROXY_PORT_BASE: u16 = 17601;
+/// 节点端口在 17601..=19600 里循环使用
+const LOCAL_PROXY_PORT_COUNT: u16 = 2000;
+/// 最近一次分配出去的端口。新节点总是从它后面开始找，取消勾选的节点留下的端口不会马上给别的节点用，
+/// 否则还连着旧端口的环境会悄悄换出口
+const MIHOMO_LAST_PORT_STORE_KEY: &str = "mihomo.local_proxy_last_port";
+const LISTENER_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 const MZ_LISTENER_PREFIX: &str = "mz-";
 
-pub struct MihomoManager;
+/// 本地节点端口的状态（启动环境前和运行中检查用）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenerState {
+    /// 端口可以连
+    Ready,
+    /// 连不上 Mihomo（Clash Verge 没有运行，或者没有接入）
+    ControllerDown,
+    /// Mihomo 在运行，但端口补不回来
+    Missing,
+}
+
+pub struct MihomoManager {
+    /// 读配置、写配置、重载要一次做完，不能交叉
+    config_lock: tokio::sync::Mutex<()>,
+}
 
 impl MihomoManager {
     pub fn new() -> Self {
-        Self
+        Self { config_lock: tokio::sync::Mutex::new(()) }
+    }
+
+    /// 确认本地节点端口能连；连不上时把端口补回 Clash 的配置（它重启或切换订阅会清掉）再试
+    pub async fn ensure_listener(&self, app: &tauri::AppHandle, port: u16) -> ListenerState {
+        if listener_accepts(port).await {
+            return ListenerState::Ready;
+        }
+        let Some(config) = load_connection_config(app) else {
+            return ListenerState::ControllerDown;
+        };
+        let reachable = match MihomoClient::new(&config) {
+            Ok(client) => client.fetch_version().await.is_ok(),
+            Err(_) => false,
+        };
+        if !reachable {
+            return ListenerState::ControllerDown;
+        }
+        if let Err(error) = self.ensure_local_proxy_listeners(app).await {
+            log::warn!("failed to restore the local node listeners: {error}");
+            return ListenerState::Missing;
+        }
+        for _ in 0..5 {
+            if listener_accepts(port).await {
+                return ListenerState::Ready;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        ListenerState::Missing
     }
 
     pub async fn attach(
@@ -180,6 +228,7 @@ impl MihomoManager {
         app: &tauri::AppHandle,
         request: ApplyMihomoNodeSelectionRequest,
     ) -> Result<Vec<MihomoLocalProxy>, String> {
+        let _guard = self.config_lock.lock().await;
         let config = require_connection_config(app)?;
         let controller = config.controller.clone();
         let client = MihomoClient::new(&config).map_err(|error| error.to_string())?;
@@ -193,7 +242,18 @@ impl MihomoManager {
             }
         }
 
-        let proxies = compile_local_proxies(&controller, &selected_node_names);
+        let last_port = tauri_store::get_store_key(app, MIHOMO_LAST_PORT_STORE_KEY)
+            .and_then(|value| value.as_u64())
+            .and_then(|port| u16::try_from(port).ok());
+        let (proxies, last_port) = compile_local_proxies(
+            &controller,
+            &selected_node_names,
+            &load_local_proxies(app),
+            last_port,
+            port_is_free,
+        )?;
+        // 先记下端口再写配置：中途失败也不会把用过的端口再发给别的节点
+        tauri_store::set_store_key(app, MIHOMO_LAST_PORT_STORE_KEY, json!(last_port))?;
         sync_local_listeners(&client, &config.config_path, &proxies).await?;
         persist_selection_snapshot(
             app,
@@ -247,6 +307,7 @@ impl MihomoManager {
         &self,
         app: &tauri::AppHandle,
     ) -> Result<bool, String> {
+        let _guard = self.config_lock.lock().await;
         let config = require_connection_config(app)?;
         let proxies = load_local_proxies(app)
             .into_iter()
@@ -386,23 +447,49 @@ fn normalize_selected_node_names(node_names: Vec<String>) -> Vec<String> {
     normalized
 }
 
+/// 已有的节点沿用原来的端口和编号；新节点从最近分配过的端口后面开始找空闲的
 fn compile_local_proxies(
     controller: &str,
     selected_node_names: &[String],
-) -> Vec<MihomoLocalProxy> {
+    existing: &[MihomoLocalProxy],
+    last_port: Option<u16>,
+    is_free: impl Fn(u16) -> bool,
+) -> Result<(Vec<MihomoLocalProxy>, u16), String> {
     let now = now_iso_string();
-
-    selected_node_names
+    let mut used: HashSet<u16> = existing.iter().map(|proxy| proxy.listen_port).collect();
+    let mut last_port = existing
         .iter()
-        .enumerate()
-        .map(|(index, node_name)| MihomoLocalProxy {
+        .map(|proxy| proxy.listen_port)
+        .chain(last_port)
+        .filter(|port| (LOCAL_PROXY_PORT_BASE..LOCAL_PROXY_PORT_BASE + LOCAL_PROXY_PORT_COUNT).contains(port))
+        .max()
+        .unwrap_or(LOCAL_PROXY_PORT_BASE - 1);
+
+    let mut proxies = Vec::with_capacity(selected_node_names.len());
+    for node_name in selected_node_names {
+        if let Some(known) = existing.iter().find(|proxy| &proxy.node_name == node_name) {
+            proxies.push(MihomoLocalProxy {
+                controller: controller.to_string(),
+                ..known.clone()
+            });
+            continue;
+        }
+
+        let start = last_port + 1 - LOCAL_PROXY_PORT_BASE;
+        let port = (0..LOCAL_PROXY_PORT_COUNT)
+            .map(|offset| LOCAL_PROXY_PORT_BASE + (start + offset) % LOCAL_PROXY_PORT_COUNT)
+            .find(|port| !used.contains(port) && is_free(*port))
+            .ok_or_else(|| "没有可用的本地端口".to_string())?;
+        used.insert(port);
+        last_port = port;
+        proxies.push(MihomoLocalProxy {
             id: Uuid::new_v4().to_string(),
             controller: controller.to_string(),
             name: node_name.clone(),
             node_name: node_name.clone(),
-            listener_name: format!("mz-node-{:03}", index + 1),
+            listener_name: format!("mz-node-{:03}", port - LOCAL_PROXY_PORT_BASE + 1),
             listen_host: LOCAL_PROXY_HOST.to_string(),
-            listen_port: LOCAL_PROXY_PORT_BASE.saturating_add(index as u16),
+            listen_port: port,
             listener_type: LOCAL_PROXY_LISTENER_TYPE.to_string(),
             proxy_scheme: LOCAL_PROXY_SCHEME.to_string(),
             status: LOCAL_PROXY_STATUS_UNKNOWN.to_string(),
@@ -412,8 +499,22 @@ fn compile_local_proxies(
             city: None,
             created_at: now.clone(),
             updated_at: now.clone(),
-        })
-        .collect()
+        });
+    }
+    Ok((proxies, last_port))
+}
+
+fn port_is_free(port: u16) -> bool {
+    std::net::TcpListener::bind((LOCAL_PROXY_HOST, port)).is_ok()
+}
+
+async fn listener_accepts(port: u16) -> bool {
+    tokio::time::timeout(
+        LISTENER_CHECK_TIMEOUT,
+        tokio::net::TcpStream::connect((LOCAL_PROXY_HOST, port)),
+    )
+    .await
+    .is_ok_and(|result| result.is_ok())
 }
 
 async fn sync_local_listeners(
@@ -425,15 +526,30 @@ async fn sync_local_listeners(
         .await
         .map_err(|error| format!("读取 Mihomo 配置文件失败: {error}"))?;
     let next = merge_mz_listeners(&original, proxies)?;
+    // 按内容比较：Clash Verge 写的文件和我们重新生成的只差排版时，不算有变化
+    let changed = match (
+        serde_yaml::from_str::<Value>(&original),
+        serde_yaml::from_str::<Value>(&next),
+    ) {
+        (Ok(before), Ok(after)) => before != after,
+        _ => true,
+    };
+    // 配置没变、端口也都开着就不用重载。重载会影响 Clash 里所有正在用的连接
+    if !changed {
+        let open = futures::future::join_all(proxies.iter().map(|proxy| listener_accepts(proxy.listen_port))).await;
+        if open.iter().all(|open| *open) {
+            return Ok(());
+        }
+    }
 
-    if next != original {
+    if changed {
         tokio::fs::write(config_path, &next)
             .await
             .map_err(|error| format!("写入 Mihomo 配置文件失败: {error}"))?;
     }
 
     if let Err(error) = client.reload_config(&next).await {
-        if next != original {
+        if changed {
             let restore_result = tokio::fs::write(config_path, &original).await;
             return match restore_result {
                 Ok(_) => Err(format!("Mihomo 重载失败，已恢复原配置: {error}")),
@@ -626,5 +742,58 @@ fn non_empty_string(value: String) -> Option<String> {
 impl Default for MihomoManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    fn ports(proxies: &[MihomoLocalProxy]) -> Vec<(&str, u16)> {
+        proxies.iter().map(|proxy| (proxy.node_name.as_str(), proxy.listen_port)).collect()
+    }
+
+    #[test]
+    fn nodes_keep_their_port_and_released_ports_are_not_handed_out_again() {
+        let (first, last) =
+            compile_local_proxies("c", &names(&["香港", "日本", "美国"]), &[], None, |_| true).unwrap();
+        assert_eq!(ports(&first), [("香港", 17601), ("日本", 17602), ("美国", 17603)]);
+
+        // 取消“香港”“美国”，加上“新加坡”：日本端口不变，新加坡不能拿到别人用过的端口
+        let (second, last) =
+            compile_local_proxies("c", &names(&["新加坡", "日本"]), &first, Some(last), |_| true).unwrap();
+        assert_eq!(ports(&second), [("新加坡", 17604), ("日本", 17602)]);
+        assert_eq!(second[1].id, first[1].id);
+
+        // 全部取消后再选，也不从头开始
+        let (none, last) = compile_local_proxies("c", &[], &second, Some(last), |_| true).unwrap();
+        assert!(none.is_empty());
+        let (again, _) = compile_local_proxies("c", &names(&["香港"]), &none, Some(last), |_| true).unwrap();
+        assert_eq!(ports(&again), [("香港", 17605)]);
+    }
+
+    #[test]
+    fn occupied_ports_are_skipped_and_allocation_wraps_around() {
+        let (proxies, _) =
+            compile_local_proxies("c", &names(&["a", "b"]), &[], None, |port| port != 17601).unwrap();
+        assert_eq!(ports(&proxies), [("a", 17602), ("b", 17603)]);
+
+        let top = LOCAL_PROXY_PORT_BASE + LOCAL_PROXY_PORT_COUNT - 1;
+        let (proxies, _) = compile_local_proxies("c", &names(&["a"]), &[], Some(top), |_| true).unwrap();
+        assert_eq!(ports(&proxies), [("a", 17601)]);
+        assert!(compile_local_proxies("c", &names(&["a"]), &[], None, |_| false).is_err());
+    }
+
+    #[test]
+    fn merging_twice_changes_nothing_and_keeps_other_listeners() {
+        let (proxies, _) = compile_local_proxies("c", &names(&["a"]), &[], None, |_| true).unwrap();
+        let original = "mode: rule\nlisteners:\n  - {name: mine, type: http, port: 1}\n  - {name: mz-node-009, type: http, port: 2}\n";
+        let once = merge_mz_listeners(original, &proxies).unwrap();
+        assert!(once.contains("mine") && once.contains("17601") && !once.contains("mz-node-009"));
+        assert_eq!(merge_mz_listeners(&once, &proxies).unwrap(), once);
     }
 }

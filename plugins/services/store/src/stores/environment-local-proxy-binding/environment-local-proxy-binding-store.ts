@@ -1,6 +1,7 @@
 import { getStoreKey, setStoreKey } from '../../store-commands';
 
-const STORE_KEY = 'environment.local_proxy_bindings';
+const LOCAL_KEY = 'environment.local_proxy_bindings';
+const FRONT_KEY = 'environment.front_proxy_bindings';
 
 export interface EnvironmentLocalProxyBinding {
   env_uuid: string;
@@ -10,37 +11,97 @@ export interface EnvironmentLocalProxyBinding {
 
 export type EnvironmentLocalProxyBindingMap = Record<string, EnvironmentLocalProxyBinding>;
 
-export async function getEnvironmentLocalProxyBindings(): Promise<EnvironmentLocalProxyBindingMap> {
-  const raw = await getStoreKey<EnvironmentLocalProxyBindingMap>(STORE_KEY);
-  if (!raw || typeof raw !== 'object') {
-    return {};
-  }
+/** 前置节点：流量先经过它，再到环境的代理 IP */
+export interface FrontProxySelection {
+  /** local：Clash Verge 的节点，key 是节点名；remote：代理列表里的代理，key 是 UUID */
+  source: 'local' | 'remote';
+  key: string;
+  /** 只用来显示 */
+  name: string;
+}
 
-  return raw;
+export interface EnvironmentFrontProxyBinding extends FrontProxySelection {
+  env_uuid: string;
+  updated_at: string;
+}
+
+export type EnvironmentFrontProxyBindingMap = Record<string, EnvironmentFrontProxyBinding>;
+
+async function readMap<T>(key: string): Promise<Record<string, T>> {
+  const raw = await getStoreKey<Record<string, T>>(key);
+  return raw && typeof raw === 'object' ? raw : {};
+}
+
+// 每次修改都是“读整张表、改一项、写回去”。同时改几个环境时必须排队，
+// 否则后写的会盖掉先写的，环境会丢掉绑定
+let queue: Promise<unknown> = Promise.resolve();
+
+function updateMap<T>(
+  key: string,
+  change: (current: Record<string, T>) => Record<string, T> | null
+): Promise<void> {
+  const run = queue.then(async () => {
+    const next = change(await readMap<T>(key));
+    if (next) {
+      await setStoreKey(key, next);
+    }
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+function without<T>(current: Record<string, T>, envUuid: string): Record<string, T> | null {
+  if (!(envUuid in current)) {
+    return null;
+  }
+  const next = { ...current };
+  delete next[envUuid];
+  return next;
+}
+
+export async function getEnvironmentLocalProxyBindings(): Promise<EnvironmentLocalProxyBindingMap> {
+  return readMap<EnvironmentLocalProxyBinding>(LOCAL_KEY);
 }
 
 export async function setEnvironmentLocalProxyBinding(
   envUuid: string,
   nodeName: string
 ): Promise<void> {
-  const current = await getEnvironmentLocalProxyBindings();
-  await setStoreKey(STORE_KEY, {
+  await updateMap<EnvironmentLocalProxyBinding>(LOCAL_KEY, (current) => ({
     ...current,
     [envUuid]: {
       env_uuid: envUuid,
       node_name: nodeName,
       updated_at: new Date().toISOString(),
     },
-  });
+  }));
 }
 
 export async function removeEnvironmentLocalProxyBinding(envUuid: string): Promise<void> {
-  const current = await getEnvironmentLocalProxyBindings();
-  if (!(envUuid in current)) {
-    return;
-  }
+  await updateMap<EnvironmentLocalProxyBinding>(LOCAL_KEY, (current) => without(current, envUuid));
+}
 
-  const next = { ...current };
-  delete next[envUuid];
-  await setStoreKey(STORE_KEY, next);
+export async function getEnvironmentFrontProxies(): Promise<EnvironmentFrontProxyBindingMap> {
+  return readMap<EnvironmentFrontProxyBinding>(FRONT_KEY);
+}
+
+/** 设置环境的前置节点；传 null 表示不用前置节点 */
+export async function setEnvironmentFrontProxy(
+  envUuid: string,
+  front: FrontProxySelection | null
+): Promise<void> {
+  await updateMap<EnvironmentFrontProxyBinding>(FRONT_KEY, (current) =>
+    front
+      ? {
+          ...current,
+          [envUuid]: {
+            env_uuid: envUuid,
+            source: front.source,
+            key: front.key,
+            name: front.name,
+            updated_at: new Date().toISOString(),
+          },
+        }
+      : without(current, envUuid)
+  );
 }

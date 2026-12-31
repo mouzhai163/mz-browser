@@ -37,6 +37,8 @@ export type WindowSizeMode = 'custom' | 'fullscreen';
 
 export type PositionQuadrant = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
+import type { FrontProxySelection } from '../../../../services/store/src';
+
 export type ProxySourceMode = 'remote' | 'local';
 
 export interface CookieGroup {
@@ -59,6 +61,7 @@ export interface WindowInfo {
   proxySourceMode: ProxySourceMode;
   proxyUuids: string[]; // 代理 UUID 列表（用于批量创建）
   localProxyNodeNames: string[]; // 本地代理节点名称列表（用于批量创建）
+  frontProxy?: FrontProxySelection | null; // 前置节点，只对代理 IP 有效；不存进模板
   accountUuids: string[]; // 平台账号 UUID 列表
   urls: string[];
   cookies: CookieGroup[];

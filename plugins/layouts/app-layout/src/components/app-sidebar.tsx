@@ -528,7 +528,6 @@ export const AppSidebar: React.FC = () => {
   const [mihomoDialogOpen, setMihomoDialogOpen] = useState(false);
   const mihomoRunning = useMihomoRuntimeStore((state) => state.running);
   const mihomoAttached = useMihomoRuntimeStore((state) => state.attached);
-  const mihomoCheckedAt = useMihomoRuntimeStore((state) => state.checkedAt);
 
   useEffect(() => {
     let cancelled = false;
@@ -586,13 +585,8 @@ export const AppSidebar: React.FC = () => {
     return <SidebarPlaceholder collapsed={collapsed} />;
   }
 
-  const mihomoStatusTone = mihomoRunning
-    ? mihomoAttached
-      ? 'connected'
-      : 'warning'
-    : mihomoCheckedAt == null
-      ? 'unknown'
-      : 'offline';
+  // 没装、没开 Clash 是正常情况，不标红；只有开着却没接入时才提醒
+  const mihomoStatusTone = !mihomoRunning ? 'idle' : mihomoAttached ? 'connected' : 'warning';
 
   const mihomoActionNode = (
     <span className="relative flex items-center justify-center">
@@ -603,13 +597,7 @@ export const AppSidebar: React.FC = () => {
         <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-background bg-amber-500 text-[9px] font-bold leading-none text-white">
           !
         </span>
-      ) : mihomoStatusTone === 'unknown' ? (
-        <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-background bg-muted-foreground/60" />
-      ) : (
-        <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-background bg-rose-500 text-[9px] font-bold leading-none text-white">
-          !
-        </span>
-      )}
+      ) : null}
     </span>
   );
 
@@ -638,7 +626,7 @@ export const AppSidebar: React.FC = () => {
             ? 'border-emerald-500/30 bg-background/90 text-emerald-600 hover:bg-muted hover:text-foreground'
             : mihomoStatusTone === 'warning'
               ? 'border-amber-500/30 bg-background/90 text-amber-600 hover:bg-muted hover:text-foreground'
-              : 'border-rose-500/30 bg-background/90 text-rose-600 hover:bg-muted hover:text-rose-600'
+              : 'border-border bg-background/90 text-muted-foreground hover:bg-muted hover:text-foreground'
         }
         proxyActionButtonAnimated={!collapsed}
         onProxyActionClick={handleOpenMihomo}

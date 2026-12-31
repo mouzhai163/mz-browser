@@ -44,8 +44,8 @@ export function EnvironmentBatchActions({
     if (selectedCount === 0) return;
     try {
       await operations.batchStart(selectedStartItems);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '批量启动失败');
+    } catch {
+      // 原因已经由 batchStart 提示
     }
   };
 
