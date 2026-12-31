@@ -46,7 +46,14 @@ export interface BrowserClickOptions {
 }
 
 export interface BrowserAdapter {
-  connect(session: BrowserSession, options?: { speed?: RpaSpeed }): Promise<void>;
+  /**
+   * protectSecretFields：不往密码、一次性验证码、银行卡输入框打字。
+   * HTTP 接口没开“完全页面访问”时启动的任务用，和页面操作工具的规则一致。
+   */
+  connect(
+    session: BrowserSession,
+    options?: { speed?: RpaSpeed; protectSecretFields?: boolean }
+  ): Promise<void>;
   goto(url: string, options?: BrowserGotoOptions): Promise<void>;
   reload(): Promise<void>;
   goBack(): Promise<void>;

@@ -18,6 +18,8 @@ export interface RpaRunnerStepEvent {
 
 export interface RpaRunnerOptions {
   signal?: AbortSignal;
+  /** 不往密码等敏感输入框打字，见 BrowserAdapter.connect */
+  protectSecretFields?: boolean;
   /** 返回 true 时收尾和断开由调用方负责，这里不再动连接 */
   cleanupHandled?: () => boolean;
   /** 运行时变量的初始值（覆盖任务里定义的默认值） */
@@ -53,7 +55,10 @@ export class RpaRunner {
     session: BrowserSession,
     options?: RpaRunnerOptions
   ): Promise<Record<string, unknown>> {
-    await this.adapter.connect(session, { speed: workflow.settings.speed });
+    await this.adapter.connect(session, {
+      speed: workflow.settings.speed,
+      protectSecretFields: options?.protectSecretFields === true,
+    });
     const context = this.createContext(workflow, options);
     try {
       await this.runList(workflow.steps, context);

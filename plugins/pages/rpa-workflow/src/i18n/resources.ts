@@ -192,6 +192,8 @@ export const rpaResources = {
       ELEMENT_NOT_VISIBLE: '元素一直不可见：{{detail}}',
       ELEMENT_OBSCURED: '元素被其他内容遮挡，无法操作：{{detail}}',
       ELEMENT_NOT_EDITABLE: '这个元素不能输入：{{detail}}',
+      SECRET_FIELD_PROTECTED:
+        '没有往这个输入框打字：经 HTTP 接口启动、且没开“完全页面访问”的任务不能填写密码、验证码、银行卡输入框（焦点在跨域内嵌页里时无法确认，也不填写）',
       ELEMENT_NOT_SELECT: '这个元素不是下拉框：{{detail}}',
       OPTION_NOT_FOUND: '下拉框里没有这个选项：{{detail}}',
       UPLOAD_INPUT_NOT_FOUND: '找不到文件上传控件：{{detail}}',
@@ -702,6 +704,8 @@ export const rpaResources = {
       ELEMENT_NOT_VISIBLE: 'The element never became visible: {{detail}}',
       ELEMENT_OBSCURED: 'The element is covered by other content: {{detail}}',
       ELEMENT_NOT_EDITABLE: 'This element cannot be typed into: {{detail}}',
+      SECRET_FIELD_PROTECTED:
+        'Did not type into this field: tasks started over the HTTP API without full page access cannot fill password, verification code or card fields (a field inside a cross-origin frame cannot be checked and is refused too)',
       ELEMENT_NOT_SELECT: 'This element is not a dropdown: {{detail}}',
       OPTION_NOT_FOUND: 'The dropdown has no such option: {{detail}}',
       UPLOAD_INPUT_NOT_FOUND: 'No file input was found: {{detail}}',

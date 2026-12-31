@@ -1,11 +1,13 @@
 import { useTranslation } from 'react-i18next';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AdvancedFingerprintSettings, DeviceSettings, ResolutionMode } from '../types';
 import { generateScreenResolution, getSystemScreenResolution } from '../utils/fingerprint-generator';
 import { HARDWARE_CONCURRENCY_CHOICES } from '../utils/device-samples';
+import { isValidMacAddress } from '../utils/device-settings';
 
 interface ScreenHardwareFormProps {
   advancedSettings: AdvancedFingerprintSettings;
@@ -280,14 +282,29 @@ export function ScreenHardwareForm({
             />
           </div>
           <div className="flex items-center gap-1">
-            <div className="flex-1 h-8 px-2 flex items-center text-xs font-mono bg-muted rounded overflow-hidden">
-              <span className="truncate">{deviceSettings.macAddress}</span>
-            </div>
+            {deviceSettings.macAddressMode === 'custom' ? (
+              <Input
+                value={deviceSettings.macAddress}
+                placeholder="AA-BB-CC-DD-EE-FF"
+                aria-invalid={!isValidMacAddress(deviceSettings.macAddress)}
+                aria-label={t('deviceSettings.macAddress')}
+                spellCheck={false}
+                className="flex-1 h-8 text-xs font-mono"
+                onChange={(event) =>
+                  onDeviceSettingsChange({ ...deviceSettings, macAddress: event.target.value })
+                }
+              />
+            ) : (
+              <div className="flex-1 h-8 px-2 flex items-center text-xs text-muted-foreground bg-muted rounded overflow-hidden">
+                <span className="truncate">{t('deviceSettings.macAddressRealHint')}</span>
+              </div>
+            )}
             <Button
               type="button"
               variant="ghost"
               size="icon"
               className="h-8 w-8 shrink-0"
+              disabled={deviceSettings.macAddressMode !== 'custom'}
               onClick={() =>
                 onDeviceSettingsChange({
                   ...deviceSettings,

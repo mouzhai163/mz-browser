@@ -6,6 +6,7 @@ pub mod job;
 pub mod launcher;
 mod socks_forward;
 pub mod types;
+mod user_args;
 
 use super::status_manager::EnvironmentStatusManager;
 use crate::app::{EventPublisher, Result};

@@ -66,7 +66,6 @@ export function FingerprintForm({ value, onChange, firefox = false }: Fingerprin
   const webglInfoOptions = [
     { value: 'real' as const, label: t('advancedFingerprint.fingerprintMode.real') },
     { value: 'random' as const, label: t('advancedFingerprint.fingerprintMode.random') },
-    { value: 'custom' as const, label: t('advancedFingerprint.fingerprintMode.custom') },
   ];
 
   const webgpuOptions = [

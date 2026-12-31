@@ -49,6 +49,8 @@ export interface UseCreateWindowReturn {
 
 export { buildEnvironmentName } from '../utils/batch-create';
 import { buildEnvironmentName } from '../utils/batch-create';
+import { findInvalidLocaleField } from '../utils/locale-settings';
+import { findInvalidDeviceField } from '../utils/device-settings';
 
 /**
  * 创建窗口 Hook
@@ -118,6 +120,22 @@ export function useCreateWindow(
     [onConfigChange]
   );
 
+  // 自定义的语言/时区/定位、MAC、端口白名单、启动参数填得不对时提示并返回 true，不提交
+  const rejectInvalidLocale = useCallback(() => {
+    const localeField = findInvalidLocaleField(windowConfig.basicSettings);
+    if (localeField) {
+      toast.error(t(`basicSettings.customInvalid.${localeField}`));
+      return true;
+    }
+    const firefox = windowConfig.windowInfo.kernel?.startsWith('Firefox') ?? false;
+    const deviceField = findInvalidDeviceField(windowConfig.deviceSettings, firefox);
+    if (deviceField) {
+      toast.error(t(`deviceSettings.invalid.${deviceField}`));
+      return true;
+    }
+    return false;
+  }, [windowConfig.basicSettings, windowConfig.deviceSettings, windowConfig.windowInfo.kernel, t]);
+
   // 保存为模板
   const handleSaveAsTemplate = useCallback(
     async (fullData?: {
@@ -127,6 +145,7 @@ export function useCreateWindow(
       accounts?: AccountItem[];
     }) => {
       if (isSubmitting) return;
+      if (rejectInvalidLocale()) return;
 
       setIsSubmitting(true);
       try {
@@ -235,6 +254,7 @@ export function useCreateWindow(
     },
     [
       isSubmitting,
+      rejectInvalidLocale,
       windowConfig,
       selectedGroupUuid,
       selectedTagUuids,
@@ -254,6 +274,7 @@ export function useCreateWindow(
       accounts?: AccountItem[];
     }) => {
       if (isSubmitting || !templateUuid) return;
+      if (rejectInvalidLocale()) return;
 
       setIsSubmitting(true);
       try {
@@ -369,6 +390,7 @@ export function useCreateWindow(
     },
     [
       isSubmitting,
+      rejectInvalidLocale,
       templateUuid,
       windowConfig,
       selectedGroupUuid,
@@ -382,6 +404,7 @@ export function useCreateWindow(
   // 创建或更新窗口
   const handleCreateWindow = useCallback(async () => {
     if (isSubmitting) return;
+    if (rejectInvalidLocale()) return;
 
     setIsSubmitting(true);
     try {
@@ -474,6 +497,7 @@ export function useCreateWindow(
     }
   }, [
     isSubmitting,
+    rejectInvalidLocale,
     createCount,
     windowConfig,
     selectedGroupUuid,

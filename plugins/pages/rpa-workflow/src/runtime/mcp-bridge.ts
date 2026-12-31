@@ -104,10 +104,12 @@ const handlers: Record<string, (payload: Payload) => Promise<unknown>> = {
     markRpaTaskEdited(uuid);
     return { uuid };
   },
-  async run({ taskUuid, variables }) {
+  async run({ taskUuid, variables, protectSecretFields }) {
     await startRpaExecution(String(taskUuid), {
       trigger: 'mcp',
       variables: (variables as Record<string, string> | null) ?? undefined,
+      // 后端没传时按最严格处理
+      protectSecretFields: protectSecretFields !== false,
     });
     return { started: true };
   },

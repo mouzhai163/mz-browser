@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type {
   BasicSettings,
@@ -12,6 +13,14 @@ import type {
   ProxySourceMode,
 } from '../types';
 import { CreateWindowProxyDrawer } from './create-window-proxy-drawer';
+import {
+  LANGUAGE_SUGGESTIONS,
+  formatGeolocation,
+  isValidTimezone,
+  normalizeLanguageTag,
+  parseGeolocation,
+  timezoneSuggestions,
+} from '../utils/locale-settings';
 // @ts-ignore - Cross-plugin import
 import { listProxies, type ProxyItem } from '../../../environment-manager/src/api';
 // @ts-ignore - Cross-plugin import
@@ -75,6 +84,42 @@ function SegmentedControl<T extends string>({
   );
 }
 
+/** 可以自由输入、带下拉建议的输入框；格式不对时标红 */
+function SuggestInput({
+  listId,
+  suggestions,
+  value,
+  placeholder,
+  invalid,
+  onChange,
+}: {
+  listId: string;
+  suggestions: readonly string[];
+  value: string;
+  placeholder: string;
+  invalid: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <>
+      <Input
+        list={listId}
+        value={value}
+        placeholder={placeholder}
+        aria-invalid={invalid}
+        spellCheck={false}
+        className="h-8 text-xs font-mono"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <datalist id={listId}>
+        {suggestions.map((item) => (
+          <option key={item} value={item} />
+        ))}
+      </datalist>
+    </>
+  );
+}
+
 export function NetworkLocationForm({
   basicSettings,
   advancedSettings,
@@ -90,6 +135,7 @@ export function NetworkLocationForm({
   const [proxyDrawerOpen, setProxyDrawerOpen] = useState(false);
   const [allProxies, setAllProxies] = useState<ProxyItem[]>([]);
   const [localProxies, setLocalProxies] = useState<MihomoLocalProxyRecord[]>([]);
+  const timezones = useMemo(() => timezoneSuggestions(), []);
 
   // 获取选中的代理信息（用于显示）
   const selectedProxies = useMemo<ProxyDisplayItem[]>(() => {
@@ -228,43 +274,108 @@ export function NetworkLocationForm({
         />
       </div>
 
-      {/* 语言 & 界面语言 */}
+      {/* 语言 & 界面语言：选“自定义”时在下面填具体的值 */}
       <div className="grid grid-cols-2 gap-x-12 gap-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <Label className="text-xs shrink-0">{t('basicSettings.language')}</Label>
-          <SegmentedControl
-            value={basicSettings.language}
-            options={matchModeOptions}
-            onChange={(v) => onBasicSettingsChange({ ...basicSettings, language: v })}
-          />
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-4">
+            <Label className="text-xs shrink-0">{t('basicSettings.language')}</Label>
+            <SegmentedControl
+              value={basicSettings.language}
+              options={matchModeOptions}
+              onChange={(v) => onBasicSettingsChange({ ...basicSettings, language: v })}
+            />
+          </div>
+          {basicSettings.language === 'custom' && (
+            <SuggestInput
+              listId="mz-language-suggestions"
+              suggestions={LANGUAGE_SUGGESTIONS}
+              value={basicSettings.customLanguage ?? ''}
+              placeholder={t('basicSettings.customPlaceholder.language')}
+              invalid={!normalizeLanguageTag(basicSettings.customLanguage)}
+              onChange={(v) => onBasicSettingsChange({ ...basicSettings, customLanguage: v })}
+            />
+          )}
         </div>
-        <div className="flex items-center justify-between gap-4">
-          <Label className="text-xs shrink-0">{t('basicSettings.interfaceLanguage')}</Label>
-          <SegmentedControl
-            value={basicSettings.interfaceLanguage}
-            options={matchModeOptions}
-            onChange={(v) => onBasicSettingsChange({ ...basicSettings, interfaceLanguage: v })}
-          />
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-4">
+            <Label className="text-xs shrink-0">{t('basicSettings.interfaceLanguage')}</Label>
+            <SegmentedControl
+              value={basicSettings.interfaceLanguage}
+              options={matchModeOptions}
+              onChange={(v) => onBasicSettingsChange({ ...basicSettings, interfaceLanguage: v })}
+            />
+          </div>
+          {basicSettings.interfaceLanguage === 'custom' && (
+            <SuggestInput
+              listId="mz-interface-language-suggestions"
+              suggestions={LANGUAGE_SUGGESTIONS}
+              value={basicSettings.customInterfaceLanguage ?? ''}
+              placeholder={t('basicSettings.customPlaceholder.language')}
+              invalid={!normalizeLanguageTag(basicSettings.customInterfaceLanguage)}
+              onChange={(v) =>
+                onBasicSettingsChange({ ...basicSettings, customInterfaceLanguage: v })
+              }
+            />
+          )}
         </div>
       </div>
 
       {/* 时区 & 地理位置 */}
       <div className="grid grid-cols-2 gap-x-12 gap-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <Label className="text-xs shrink-0">{t('basicSettings.timezone')}</Label>
-          <SegmentedControl
-            value={basicSettings.timezone}
-            options={matchModeOptions}
-            onChange={(v) => onBasicSettingsChange({ ...basicSettings, timezone: v })}
-          />
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-4">
+            <Label className="text-xs shrink-0">{t('basicSettings.timezone')}</Label>
+            <SegmentedControl
+              value={basicSettings.timezone}
+              options={matchModeOptions}
+              onChange={(v) => onBasicSettingsChange({ ...basicSettings, timezone: v })}
+            />
+          </div>
+          {basicSettings.timezone === 'custom' && (
+            <SuggestInput
+              listId="mz-timezone-suggestions"
+              suggestions={timezones}
+              value={basicSettings.customTimezone ?? ''}
+              placeholder={t('basicSettings.customPlaceholder.timezone')}
+              invalid={!isValidTimezone(basicSettings.customTimezone)}
+              onChange={(v) => onBasicSettingsChange({ ...basicSettings, customTimezone: v })}
+            />
+          )}
         </div>
-        <div className="flex items-center justify-between gap-4">
-          <Label className="text-xs shrink-0">{t('basicSettings.geolocation')}</Label>
-          <SegmentedControl
-            value={basicSettings.geolocation}
-            options={matchModeOptions}
-            onChange={(v) => onBasicSettingsChange({ ...basicSettings, geolocation: v })}
-          />
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-4">
+            <Label className="text-xs shrink-0">{t('basicSettings.geolocation')}</Label>
+            <SegmentedControl
+              value={basicSettings.geolocation}
+              options={matchModeOptions}
+              onChange={(v) => onBasicSettingsChange({ ...basicSettings, geolocation: v })}
+            />
+          </div>
+          {basicSettings.geolocation === 'custom' && (
+            <div className="flex items-center gap-1">
+              {(['latitude', 'longitude'] as const).map((part, index) => {
+                const parts = (basicSettings.customGeolocation ?? '').split(',');
+                return (
+                  <Input
+                    key={part}
+                    inputMode="decimal"
+                    value={parts[index]?.trim() ?? ''}
+                    placeholder={t(`basicSettings.customPlaceholder.${part}`)}
+                    aria-invalid={!parseGeolocation(basicSettings.customGeolocation)}
+                    className="h-8 text-xs font-mono"
+                    onChange={(event) => {
+                      const next = [parts[0] ?? '', parts[1] ?? ''];
+                      next[index] = event.target.value;
+                      onBasicSettingsChange({
+                        ...basicSettings,
+                        customGeolocation: formatGeolocation(next[0], next[1]),
+                      });
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

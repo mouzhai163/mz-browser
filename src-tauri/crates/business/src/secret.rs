@@ -72,13 +72,9 @@ mod dpapi {
     }
 }
 
-/// 只支持 Windows 内核，其他平台不加密（保留明文，开发和测试用）。
+/// 只支持 Windows 内核，其他平台不加密（保留明文，开发和测试用），见 [`protect`]。
 #[cfg(not(windows))]
 mod dpapi {
-    pub fn encrypt(_plain: &[u8]) -> Result<Vec<u8>, String> {
-        Err("DPAPI is only available on Windows".into())
-    }
-
     pub fn decrypt(_cipher: &[u8]) -> Result<Vec<u8>, String> {
         Err("DPAPI is only available on Windows".into())
     }
@@ -89,16 +85,22 @@ pub fn is_protected(stored: &str) -> bool {
 }
 
 /// 加密要写入磁盘的值。空值和已加密的值原样返回。
-pub fn protect(plain: &str) -> String {
+///
+/// 加密失败时返回错误、不保存，不能悄悄退回明文。只在 Windows 上加密；
+/// 其他平台（开发和测试用）明确保留明文。
+pub fn protect(plain: &str) -> Result<String, Error> {
     if plain.is_empty() || is_protected(plain) {
-        return plain.to_string();
+        return Ok(plain.to_string());
     }
-    match dpapi::encrypt(plain.as_bytes()) {
-        Ok(cipher) => format!("{PREFIX}{}", BASE64.encode(cipher)),
-        Err(error) => {
-            tracing::warn!("could not encrypt a secret, storing it unprotected: {error}");
-            plain.to_string()
-        }
+    #[cfg(windows)]
+    {
+        dpapi::encrypt(plain.as_bytes())
+            .map(|cipher| format!("{PREFIX}{}", BASE64.encode(cipher)))
+            .map_err(|error| Error::Encode(format!("敏感信息加密失败，没有保存：{error}").into()))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(plain.to_string())
     }
 }
 
@@ -158,7 +160,14 @@ pub async fn encrypt_existing(pool: &Pool<Db>) -> Result<u64, Error> {
         let rows: Vec<(i64, String)> = sqlx::query_as(&select).fetch_all(&mut *tx).await?;
         let update = format!("UPDATE {table} SET {column} = $1 WHERE id = $2");
         for (id, plain) in rows {
-            let protected = protect(&plain);
+            // 旧数据本来就是明文；这次加密失败就保持原样，下次启动再试，不影响启动
+            let protected = match protect(&plain) {
+                Ok(protected) => protected,
+                Err(error) => {
+                    tracing::warn!("could not encrypt an existing secret in {table}.{column}: {error}");
+                    continue;
+                }
+            };
             if protected == plain {
                 continue;
             }
@@ -176,7 +185,7 @@ mod tests {
 
     #[test]
     fn round_trip_including_chinese() {
-        let stored = protect("密码 p@ss");
+        let stored = protect("密码 p@ss").unwrap();
         assert!(is_protected(&stored));
         assert!(!stored.contains("p@ss"));
         assert_eq!(reveal(&stored).as_deref(), Some("密码 p@ss"));
@@ -184,9 +193,9 @@ mod tests {
 
     #[test]
     fn empty_and_already_protected_values_are_unchanged() {
-        assert_eq!(protect(""), "");
-        let stored = protect("x");
-        assert_eq!(protect(&stored), stored);
+        assert_eq!(protect("").unwrap(), "");
+        let stored = protect("x").unwrap();
+        assert_eq!(protect(&stored).unwrap(), stored);
     }
 
     #[test]

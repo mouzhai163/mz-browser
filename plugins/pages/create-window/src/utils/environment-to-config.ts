@@ -8,6 +8,7 @@ import type {
 } from '../../../environment-manager/src/api';
 import { generateWebGL } from './fingerprint-generator';
 import { normalizeFontListConfig, normalizeResolution } from './config-normalizers';
+import { readLocaleSettings } from './locale-settings';
 
 /**
  * 将后端环境配置转换为前端 WindowConfig
@@ -60,11 +61,8 @@ export function transformEnvironmentConfigToWindowConfig(
       description: (windowInfo.description as string) || environment.description || '',
     },
     basicSettings: {
-      language: (basicSettings.language as 'ip' | 'custom') || 'ip',
-      interfaceLanguage: (basicSettings.interfaceLanguage as 'ip' | 'custom') || 'ip',
-      timezone: (basicSettings.timezone as 'ip' | 'custom') || 'ip',
+      ...readLocaleSettings(basicSettings),
       geolocationPrompt: (basicSettings.geolocationPrompt as 'ask' | 'allow' | 'forbid') || 'allow',
-      geolocation: (basicSettings.geolocation as 'ip' | 'custom') || 'ip',
       sound: (basicSettings.sound as boolean) ?? true,
       images: (basicSettings.images as boolean) ?? true,
       video: (basicSettings.video as boolean) ?? true,
@@ -93,8 +91,11 @@ export function transformEnvironmentConfigToWindowConfig(
           : 'disable',
       webglImage:
         (fingerprintSettings.webglImage as 'random' | 'real' | 'custom' | 'system') || 'random',
+      // 内核里“自定义”和“随机”完全一样，界面只留“随机”
       webglInfo:
-        (fingerprintSettings.webglInfo as 'random' | 'real' | 'custom' | 'system') || 'random',
+        fingerprintSettings.webglInfo === 'real' || fingerprintSettings.webglInfo === 'system'
+          ? fingerprintSettings.webglInfo
+          : 'random',
       webglVendor: (fingerprintSettings.webglVendor as string) || webglPair.vendor,
       webglRenderer: (fingerprintSettings.webglRenderer as string) || webglPair.renderer,
       webgpu: (fingerprintSettings.webgpu as 'webgl-match' | 'real' | 'disable') || 'webgl-match',
