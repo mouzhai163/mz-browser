@@ -4,6 +4,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { post, isSuccess } from '@/lib/request';
 import type { CookieGroup, WindowConfig } from '../types';
+import { toStoredLocaleSettings } from '../utils/locale-settings';
+import { normalizePortList } from '../utils/device-settings';
 import type {
   CookieGroupInput,
   CreateEnvironmentRequest,
@@ -85,6 +87,15 @@ function buildWindowInfoPayload(config: WindowConfig['windowInfo']) {
   };
 }
 
+/** 模板和环境一样存 'ip' 或具体的值，不存界面用的模式和 custom* 字段 */
+function storedBasicSettings(config: WindowConfig) {
+  const stored: Record<string, unknown> = { ...config.basicSettings };
+  for (const key of ['customLanguage', 'customInterfaceLanguage', 'customTimezone', 'customGeolocation']) {
+    delete stored[key];
+  }
+  return { ...stored, ...toStoredLocaleSettings(config.basicSettings) };
+}
+
 function buildTemplateEnvironmentData(
   config: WindowConfig,
   name: string,
@@ -151,7 +162,7 @@ function buildTemplateEnvironmentData(
       id: 0,
       environment_uuid: environmentUuid,
       window_info: buildWindowInfoPayload(config.windowInfo),
-      basic_settings: config.basicSettings,
+      basic_settings: storedBasicSettings(config),
       fingerprint_settings: config.advancedFingerprintSettings,
       device_settings: config.deviceSettings,
       preference_settings: config.preferenceSettings,
@@ -266,11 +277,9 @@ export function transformWindowConfigToRequest(
     config: {
       window_info: buildWindowInfoPayload(config.windowInfo),
       basic_settings: {
-        language: config.basicSettings.language,
-        interfaceLanguage: config.basicSettings.interfaceLanguage,
-        timezone: config.basicSettings.timezone,
+        // 'ip' 或具体的值（'fr-FR'、'Europe/Paris'、'48.85,2.35'），不再写 'custom'
+        ...toStoredLocaleSettings(config.basicSettings),
         geolocationPrompt: config.basicSettings.geolocationPrompt,
-        geolocation: config.basicSettings.geolocation,
         sound: config.basicSettings.sound,
         images: config.basicSettings.images,
         video: config.basicSettings.video,
@@ -308,7 +317,8 @@ export function transformWindowConfigToRequest(
         deviceMemory: config.deviceSettings.deviceMemory,
         sslFingerprint: config.deviceSettings.sslFingerprint,
         portScanProtection: config.deviceSettings.portScanProtection,
-        scanWhitelist: config.deviceSettings.scanWhitelist,
+        // 内核按英文逗号拆、不认空格："80, 443" 要整理成 "80,443"
+        scanWhitelist: normalizePortList(config.deviceSettings.scanWhitelist) ?? '',
         hardwareAcceleration: config.deviceSettings.hardwareAcceleration,
         disableSandbox: config.deviceSettings.disableSandbox,
         startupParameters: config.deviceSettings.startupParameters,

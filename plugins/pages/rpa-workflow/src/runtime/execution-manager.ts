@@ -189,6 +189,7 @@ interface RunPlan {
   workflow: RpaWorkflowSchema;
   steps: EditorStep[];
   closeBrowser: boolean;
+  protectSecretFields: boolean;
 }
 
 type EnvOutcome = 'success' | 'failed' | 'stopped';
@@ -288,6 +289,7 @@ async function runOnEnvironment(plan: RunPlan, envUuid: string, signal: AbortSig
           { envUuid, browserWsUrl: endpoint.browser_ws_url || '' },
           {
             signal: attemptController.signal,
+            protectSecretFields: plan.protectSecretFields,
             cleanupHandled: () => abandoned,
             onStepStatusChange: (event) => {
               const step = findStep(plan.steps, event.stepId);
@@ -474,6 +476,8 @@ async function runPlan(plan: RunPlan, controller: AbortController): Promise<void
 export interface StartRpaExecutionOptions {
   trigger?: RpaTriggerSource;
   variables?: Record<string, string>;
+  /** HTTP 接口没开“完全页面访问”时启动：不往密码等敏感输入框打字 */
+  protectSecretFields?: boolean;
 }
 
 /** 启动任务。任务已在运行、没绑定环境、步骤不完整时抛出错误，消息可以直接显示 */
@@ -539,6 +543,7 @@ export async function startRpaExecution(taskId: string, options: StartRpaExecuti
         workflow,
         steps: state.steps,
         closeBrowser: state.config.closeBrowserOnComplete,
+        protectSecretFields: options.protectSecretFields === true,
       },
       controller
     ).catch((error) => {

@@ -2,6 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { TextareaInput } from '@/components/textarea-input';
+import { Input } from '@/components/ui/input';
+import { isValidStartupParameters, normalizePortList } from '../utils/device-settings';
 import type { BasicSettings, DeviceSettings, AdvancedFingerprintSettings } from '../types';
 
 interface BrowserBehaviorFormProps {
@@ -11,7 +13,7 @@ interface BrowserBehaviorFormProps {
   onBasicSettingsChange: (value: BasicSettings) => void;
   onDeviceSettingsChange: (value: DeviceSettings) => void;
   onAdvancedSettingsChange: (value: AdvancedFingerprintSettings) => void;
-  /** Firefox 内核不支持的 Chromium 专有项（SSL 指纹、端口扫描保护、沙箱、启动参数等）不显示 */
+  /** Firefox 内核不支持的 Chromium 专有项（端口扫描保护、硬件加速、启动参数等）不显示 */
   firefox?: boolean;
 }
 
@@ -75,18 +77,21 @@ export function BrowserBehaviorForm({
           </div>
           {!firefox && (
           <div className="flex items-center justify-between gap-4">
-            <Label className="text-xs shrink-0">{t('deviceSettings.sslFingerprint')}</Label>
+            <Label className="text-xs shrink-0">{t('deviceSettings.hardwareAcceleration')}</Label>
             <Switch
-              checked={deviceSettings.sslFingerprint}
+              checked={deviceSettings.hardwareAcceleration}
               onCheckedChange={(checked) =>
-                onDeviceSettingsChange({ ...deviceSettings, sslFingerprint: checked })
+                onDeviceSettingsChange({ ...deviceSettings, hardwareAcceleration: checked })
               }
             />
           </div>
           )}
         </div>
-        {!firefox && (<>
-        <div className="grid grid-cols-2 gap-x-12 gap-y-3">
+        {!firefox && !deviceSettings.hardwareAcceleration && (
+          <p className="text-xs text-muted-foreground">{t('deviceSettings.hardwareAccelerationOffHint')}</p>
+        )}
+        {!firefox && (
+        <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-4">
             <Label className="text-xs shrink-0">{t('deviceSettings.portScanProtection')}</Label>
             <Switch
@@ -96,26 +101,20 @@ export function BrowserBehaviorForm({
               }
             />
           </div>
-          <div className="flex items-center justify-between gap-4">
-            <Label className="text-xs shrink-0">{t('deviceSettings.hardwareAcceleration')}</Label>
-            <Switch
-              checked={deviceSettings.hardwareAcceleration}
-              onCheckedChange={(checked) =>
-                onDeviceSettingsChange({ ...deviceSettings, hardwareAcceleration: checked })
+          {deviceSettings.portScanProtection && (
+            <Input
+              value={deviceSettings.scanWhitelist}
+              placeholder={t('deviceSettings.scanWhitelistPlaceholder')}
+              aria-invalid={normalizePortList(deviceSettings.scanWhitelist) === null}
+              aria-label={t('deviceSettings.scanWhitelist')}
+              className="h-8 text-xs font-mono"
+              onChange={(event) =>
+                onDeviceSettingsChange({ ...deviceSettings, scanWhitelist: event.target.value })
               }
             />
-          </div>
+          )}
         </div>
-        <div className="flex items-center justify-between gap-4">
-          <Label className="text-xs shrink-0">{t('deviceSettings.disableSandbox')}</Label>
-          <Switch
-            checked={deviceSettings.disableSandbox}
-            onCheckedChange={(checked) =>
-              onDeviceSettingsChange({ ...deviceSettings, disableSandbox: checked })
-            }
-          />
-        </div>
-        </>)}
+        )}
       </div>
 
       {/* 启动参数 */}
@@ -132,8 +131,10 @@ export function BrowserBehaviorForm({
               onDeviceSettingsChange({ ...deviceSettings, startupParameters: e.target.value })
             }
             className="text-xs bg-muted border-0"
+            aria-invalid={!isValidStartupParameters(deviceSettings.startupParameters)}
             placeholder={t('deviceSettings.startupParametersPlaceholder')}
           />
+          <p className="text-xs text-muted-foreground">{t('deviceSettings.startupParametersHint')}</p>
         </div>
       </div>
       )}

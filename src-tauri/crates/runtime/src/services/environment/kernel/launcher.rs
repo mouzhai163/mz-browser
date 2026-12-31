@@ -1,6 +1,7 @@
 use super::cdp::CdpEndpointManager;
 use super::gecko;
 use super::job::JobManager;
+use super::user_args::user_browser_args;
 use super::types::{
     BatchLaunchResult, CdpEndpointResponse, EnvironmentStartRequest, KernelEngine,
     RpaTabCloseResult, RpaTabSelection, RpaTabsSnapshot, WindowBoundsRequest,
@@ -96,6 +97,25 @@ pub async fn launch_browser(
         }
     };
 
+    // 启动参数和硬件加速开关；填了不允许的参数就不启动，不能悄悄忽略
+    let user_args = match user_browser_args(request.fingerprint_config.as_ref()) {
+        Ok(args) => args,
+        Err(message) => {
+            let error = RuntimeError::Internal(message);
+            fail_launch(
+                &env_id,
+                "startup_parameters",
+                &error,
+                cdp_endpoint_manager,
+                job_manager,
+                status_manager,
+                events,
+            )
+            .await;
+            return Err(error);
+        }
+    };
+
     let (cdp_port, debug_token) = match cdp_endpoint_manager.allocate_with_token(&env_id).await {
         Ok(slot) => slot,
         Err(error) => {
@@ -146,6 +166,7 @@ pub async fn launch_browser(
             .as_ref()
             .and_then(|config| config.interface_language.as_deref().or(config.language.as_deref())),
         request.webrtc_udp_relay,
+        &user_args,
         job_manager.clone(),
     )
     .await;
@@ -385,6 +406,7 @@ async fn spawn_browser_process(
     extension_dirs: Option<&Vec<String>>,
     ui_language: Option<&str>,
     webrtc_udp_relay: bool,
+    user_args: &[String],
     job_manager: Arc<JobManager>,
 ) -> Result<Child> {
     validate_browser_runtime_layout(exe_path)?;
@@ -423,6 +445,9 @@ async fn spawn_browser_process(
             );
         }
     }
+
+    // 用户的参数放在最后；会和上面冲突的开关已经在 user_args 里拒绝了
+    args.extend(user_args.iter().cloned());
 
     let mut command = tokio::process::Command::new(exe_path);
     command.current_dir(work_dir).args(&args).stdin(Stdio::null());

@@ -41,6 +41,7 @@ import {
   buildScreenshotClipExpression,
   buildScrollIntoViewExpression,
   buildSelectOptionExpression,
+  buildFocusedSecretExpression,
   buildSetValueExpression,
   buildUploadTargetExpression,
   type LocateResult,
@@ -99,6 +100,7 @@ export abstract class BaseBrowserAdapter implements BrowserAdapter {
   protected session: BrowserSession | null = null;
   protected currentPage: string | null = null;
   private profile: SpeedProfile = speedProfile('normal');
+  private protectSecretFields = false;
   private mouse: Point | null = null;
   /** 这次运行打开的标签 */
   private readonly runTabs = new Set<string>();
@@ -123,9 +125,13 @@ export abstract class BaseBrowserAdapter implements BrowserAdapter {
     options: { fullPage: boolean; clip?: { x: number; y: number; width: number; height: number } }
   ): Promise<string>;
 
-  async connect(session: BrowserSession, options?: { speed?: RpaSpeed }): Promise<void> {
+  async connect(
+    session: BrowserSession,
+    options?: { speed?: RpaSpeed; protectSecretFields?: boolean }
+  ): Promise<void> {
     this.session = session;
     this.profile = speedProfile(options?.speed ?? 'normal');
+    this.protectSecretFields = options?.protectSecretFields === true;
     await this.connectClient(session);
   }
 
@@ -468,6 +474,11 @@ export abstract class BaseBrowserAdapter implements BrowserAdapter {
   }
 
   private async typeText(page: string, text: string): Promise<void> {
+    if (this.protectSecretFields) {
+      // 按实际获得焦点的元素判断（选择器写成什么都一样）；跨域内嵌页里看不到，同样拒绝
+      const focus = await this.evaluate(buildFocusedSecretExpression());
+      if (focus !== 'ok') throw new RpaError('SECRET_FIELD_PROTECTED');
+    }
     const chars = Array.from(text);
     const typed = chars.slice(0, MAX_TYPED_CHARS);
     for (const char of typed) {

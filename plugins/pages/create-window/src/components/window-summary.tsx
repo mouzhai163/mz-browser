@@ -111,7 +111,7 @@ export function WindowSummary({ config, onRandomize }: WindowSummaryProps) {
             value={
               config.basicSettings.language === 'ip'
                 ? t('basicSettings.matchMode.ip')
-                : t('basicSettings.matchMode.custom')
+                : config.basicSettings.customLanguage || t('basicSettings.matchMode.custom')
             }
           />
           <SummaryItem
@@ -119,7 +119,7 @@ export function WindowSummary({ config, onRandomize }: WindowSummaryProps) {
             value={
               config.basicSettings.timezone === 'ip'
                 ? t('basicSettings.matchMode.ip')
-                : t('basicSettings.matchMode.custom')
+                : config.basicSettings.customTimezone || t('basicSettings.matchMode.custom')
             }
           />
           <SummaryItem
@@ -127,7 +127,7 @@ export function WindowSummary({ config, onRandomize }: WindowSummaryProps) {
             value={
               config.basicSettings.geolocation === 'ip'
                 ? t('basicSettings.matchMode.ip')
-                : t('basicSettings.matchMode.custom')
+                : config.basicSettings.customGeolocation || t('basicSettings.matchMode.custom')
             }
           />
         </SummaryGroup>

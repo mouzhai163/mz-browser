@@ -231,6 +231,32 @@ export function buildFocusExpression(target: RpaWorkflowSelector): string {
   `);
 }
 
+/**
+ * 当前获得焦点的元素是不是敏感输入框（密码、一次性验证码、银行卡），规则和 HTTP 接口的页面工具一致。
+ * 穿过 shadow root 和同源内嵌页；焦点在跨域内嵌页里时看不到，返回 'unknown'。
+ */
+export function buildFocusedSecretExpression(): string {
+  return `(() => {
+    const SECRET = ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc', 'cc-exp'];
+    const isSecret = (el) => !!el && el.tagName === 'INPUT' && (
+      String(el.type || '').toLowerCase() === 'password' ||
+      String(el.getAttribute('autocomplete') || '').toLowerCase().split(' ').some((t) => SECRET.includes(t.trim())));
+    let el = document.activeElement;
+    for (let depth = 0; el && depth < 32; depth++) {
+      if (el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }
+      if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+        let inner = null;
+        try { inner = el.contentDocument; } catch (e) { inner = null; }
+        if (!inner) return 'unknown';
+        el = inner.activeElement;
+        continue;
+      }
+      break;
+    }
+    return isSecret(el) ? 'secret' : 'ok';
+  })()`;
+}
+
 /** 打字打不进去的控件（日期、颜色等）的兜底：直接写值 */
 export function buildSetValueExpression(target: RpaWorkflowSelector, value: string): string {
   return wrap(`

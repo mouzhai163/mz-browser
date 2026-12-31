@@ -133,6 +133,18 @@ export const createWindowResources = {
         ip: '基于IP匹配',
         custom: '自定义',
       },
+      customPlaceholder: {
+        language: '语言代码，例如 fr-FR',
+        timezone: '时区，例如 Europe/Paris',
+        latitude: '纬度 -90 到 90',
+        longitude: '经度 -180 到 180',
+      },
+      customInvalid: {
+        language: '语言选了自定义，请填写正确的语言代码，例如 fr-FR',
+        interfaceLanguage: '界面语言选了自定义，请填写正确的语言代码，例如 fr-FR',
+        timezone: '时区选了自定义，请填写正确的时区，例如 Europe/Paris',
+        geolocation: '地理位置选了自定义，请填写纬度（-90 到 90）和经度（-180 到 180）',
+      },
       geolocationPromptOptions: {
         ask: '询问',
         allow: '允许',
@@ -206,11 +218,21 @@ export const createWindowResources = {
       sslFingerprint: 'SSL指纹设置',
       portScanProtection: '端口扫描保护',
       scanWhitelist: '扫描白名单',
-      scanWhitelistPlaceholder: '允许被网站扫描的端口，多个用英文逗号隔开',
+      scanWhitelistPlaceholder: '白名单：允许网页访问的本机端口，例如 3306,6379（可不填）',
       hardwareAcceleration: '硬件加速模式',
       disableSandbox: '禁用沙盒',
       startupParameters: '启动参数',
-      startupParametersPlaceholder: '浏览器启动参数，例如：--mute，多个参数用英文分号隔开',
+      startupParametersPlaceholder: '浏览器启动参数，例如：--mute-audio，多个参数用英文分号或换行隔开',
+      startupParametersHint:
+        '启动时生效。代理、沙箱、调试端口、配置目录、语言、UA、扩展、证书等由软件管理的参数不能设置，填了会无法启动。',
+      hardwareAccelerationOffHint:
+        '关闭后浏览器不使用显卡（--disable-gpu），WebGL 改用软件渲染：图像指纹和性能都会变化，一般保持开启。',
+      macAddressRealHint: '使用本机真实 MAC 地址',
+      invalid: {
+        macAddress: 'MAC 地址格式不对，应为 AA-BB-CC-DD-EE-FF',
+        scanWhitelist: '端口白名单只能填 1 到 65535 的端口号，用英文逗号隔开',
+        startupParameters: '启动参数每项要以 -- 开头，例如 --mute-audio，多个用英文分号隔开',
+      },
       macAddressMode: {
         real: '真实',
         custom: '自定义',
@@ -649,6 +671,18 @@ export const createWindowResources = {
         ip: 'Match based on IP',
         custom: 'Custom',
       },
+      customPlaceholder: {
+        language: 'Language code, e.g. fr-FR',
+        timezone: 'Time zone, e.g. Europe/Paris',
+        latitude: 'Latitude -90 to 90',
+        longitude: 'Longitude -180 to 180',
+      },
+      customInvalid: {
+        language: 'Language is set to Custom: enter a valid language code, e.g. fr-FR',
+        interfaceLanguage: 'Interface language is set to Custom: enter a valid language code, e.g. fr-FR',
+        timezone: 'Time zone is set to Custom: enter a valid time zone, e.g. Europe/Paris',
+        geolocation: 'Location is set to Custom: enter a latitude (-90 to 90) and longitude (-180 to 180)',
+      },
       geolocationPromptOptions: {
         ask: 'Ask',
         allow: 'Allow',
@@ -722,12 +756,22 @@ export const createWindowResources = {
       sslFingerprint: 'SSL Fingerprint Settings',
       portScanProtection: 'Port Scan Protection',
       scanWhitelist: 'Scan Whitelist',
-      scanWhitelistPlaceholder: 'Ports allowed to be scanned by websites, separated by commas',
+      scanWhitelistPlaceholder: 'Whitelist: local ports web pages may reach, e.g. 3306,6379 (optional)',
       hardwareAcceleration: 'Hardware Acceleration Mode',
       disableSandbox: 'Disable Sandbox',
       startupParameters: 'Startup Parameters',
       startupParametersPlaceholder:
-        'Browser startup parameters, e.g., --mute, separated by semicolons',
+        'Browser startup parameters, e.g. --mute-audio, separated by semicolons or new lines',
+      startupParametersHint:
+        'Applied at launch. Switches the app manages (proxy, sandbox, debugging port, profile directory, language, UA, extensions, certificates) are refused and stop the launch.',
+      hardwareAccelerationOffHint:
+        'When off, the browser does not use the GPU (--disable-gpu) and WebGL falls back to software rendering, which changes the image fingerprint and performance. Usually keep it on.',
+      macAddressRealHint: "Uses this computer's real MAC address",
+      invalid: {
+        macAddress: 'Invalid MAC address, expected AA-BB-CC-DD-EE-FF',
+        scanWhitelist: 'The port whitelist accepts port numbers 1-65535 separated by commas',
+        startupParameters: 'Each startup parameter must start with --, e.g. --mute-audio, separated by semicolons',
+      },
       macAddressMode: {
         real: 'Real',
         custom: 'Custom',

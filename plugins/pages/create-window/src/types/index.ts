@@ -74,6 +74,12 @@ export interface BasicSettings {
   timezone: MatchMode;
   geolocationPrompt: GeolocationPrompt;
   geolocation: MatchMode;
+  /** 选“自定义”时的值；保存时代替 'custom' 写入，见 utils/locale-settings.ts */
+  customLanguage?: string;
+  customInterfaceLanguage?: string;
+  customTimezone?: string;
+  /** "纬度,经度" */
+  customGeolocation?: string;
   sound: boolean;
   images: boolean;
   video: boolean;

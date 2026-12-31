@@ -59,14 +59,20 @@ impl BrowserConnection {
             ),
         );
 
+        // 内核的 env_id 和管道名来自同一个 --mz-env-id 参数，正常不会不一致。不一致说明连上来的
+        // 不是这次启动的浏览器：断开，后面的启动配置里有账号密码和 Cookie，不能发给它。
         if handshake_data.env_id != self.env_id {
             log_warn(
                 "eventbus",
                 format!(
-                    "[{}] env_id mismatch: expected {}, got {}",
+                    "[{}] env_id mismatch: expected {}, got {}; closing the connection",
                     self.env_id, self.env_id, handshake_data.env_id
                 ),
             );
+            return Err(EventBusError::Connection(format!(
+                "handshake env_id mismatch: expected {}, got {}",
+                self.env_id, handshake_data.env_id
+            )));
         }
 
         let response_data = HandshakeData::tauri_response().to_bytes()?;

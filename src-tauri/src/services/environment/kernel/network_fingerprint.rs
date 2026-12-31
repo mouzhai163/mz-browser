@@ -8,17 +8,89 @@ use super::{
     types::{ProxyConfig, TIMEZONE_DETECTION_TIMEOUT_SECS},
 };
 
+/// "ip" 表示按出口 IP 推断。以前的界面选“自定义”时没有输入框，存下的是字符串 "custom"，
+/// 也按“基于 IP”处理，不能原样交给内核。
+fn is_ip_mode(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case("ip") || value.eq_ignore_ascii_case("custom")
+}
+
 fn automatic(value: &Option<String>) -> bool {
-    value
-        .as_deref()
-        .is_none_or(|value| value.trim().is_empty() || value.trim().eq_ignore_ascii_case("ip"))
+    value.as_deref().is_none_or(|value| value.trim().is_empty() || is_ip_mode(value))
 }
 
 fn automatic_geolocation(config: &FingerprintConfig) -> bool {
-    config
-        .geolocation
-        .as_deref()
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("ip"))
+    config.geolocation.as_deref().is_some_and(is_ip_mode)
+}
+
+/// 语言代码：en、en-US、zh-Hans-CN、es-419 这类
+fn valid_language(value: &str) -> bool {
+    let mut parts = value.split('-');
+    let Some(primary) = parts.next() else { return false };
+    if !(2..=3).contains(&primary.len()) || !primary.chars().all(|c| c.is_ascii_lowercase()) {
+        return false;
+    }
+    let rest: Vec<&str> = parts.collect();
+    let script = |part: &str| {
+        part.len() == 4
+            && part.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            && part.chars().skip(1).all(|c| c.is_ascii_lowercase())
+    };
+    let region = |part: &str| {
+        (part.len() == 2 && part.chars().all(|c| c.is_ascii_uppercase()))
+            || (part.len() == 3 && part.chars().all(|c| c.is_ascii_digit()))
+    };
+    match rest.as_slice() {
+        [] => true,
+        [one] => script(one) || region(one),
+        [one, two] => script(one) && region(two),
+        _ => false,
+    }
+}
+
+/// IANA 时区名：Europe/Paris、America/Argentina/Buenos_Aires、UTC
+fn valid_timezone(value: &str) -> bool {
+    value.len() <= 64
+        && (value == "UTC" || value.contains('/'))
+        && value.split('/').all(|part| !part.is_empty())
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
+}
+
+fn valid_geolocation(value: &str) -> bool {
+    if let Ok(serde_json::Value::Object(object)) = serde_json::from_str::<serde_json::Value>(value) {
+        let lat = object.get("latitude").and_then(serde_json::Value::as_f64);
+        let lng = object.get("longitude").and_then(serde_json::Value::as_f64);
+        return matches!((lat, lng), (Some(lat), Some(lng)) if in_range(lat, lng));
+    }
+    let Some((lat, lng)) = value.split_once(',') else { return false };
+    matches!(
+        (lat.trim().parse::<f64>(), lng.trim().parse::<f64>()),
+        (Ok(lat), Ok(lng)) if in_range(lat, lng)
+    )
+}
+
+fn in_range(lat: f64, lng: f64) -> bool {
+    lat.is_finite() && lng.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng)
+}
+
+/// 自定义的语言、时区、定位必须是内核能用的值；否则阻止启动，不带着错误的指纹打开页面
+fn validate_explicit(config: &FingerprintConfig) -> Result<(), String> {
+    fn explicit(value: &Option<String>) -> Option<&str> {
+        value.as_deref().map(str::trim).filter(|value| !value.is_empty() && !is_ip_mode(value))
+    }
+    if let Some(language) = explicit(&config.language).filter(|value| !valid_language(value)) {
+        return Err(format!("自定义语言“{language}”不是有效的语言代码（例如 fr-FR），请编辑环境；已阻止启动"));
+    }
+    if let Some(language) = explicit(&config.interface_language).filter(|value| !valid_language(value)) {
+        return Err(format!("自定义界面语言“{language}”不是有效的语言代码（例如 fr-FR），请编辑环境；已阻止启动"));
+    }
+    if let Some(timezone) = explicit(&config.timezone).filter(|value| !valid_timezone(value)) {
+        return Err(format!("自定义时区“{timezone}”无效（例如 Europe/Paris），请编辑环境；已阻止启动"));
+    }
+    if let Some(geolocation) = explicit(&config.geolocation).filter(|value| !valid_geolocation(value)) {
+        return Err(format!("自定义地理位置“{geolocation}”无效，需要“纬度,经度”，请编辑环境；已阻止启动"));
+    }
+    Ok(())
 }
 
 /// 提前做好的出口检测结果（启动时和内核校验同时做）
@@ -30,7 +102,7 @@ fn needs_network_info(config: &FingerprintConfig) -> bool {
         || config
             .interface_language
             .as_deref()
-            .is_some_and(|value| value.trim().is_empty() || value.trim().eq_ignore_ascii_case("ip"))
+            .is_some_and(|value| value.trim().is_empty() || is_ip_mode(value))
         || automatic(&config.timezone)
         || automatic_geolocation(config)
 }
@@ -59,6 +131,7 @@ pub(super) async fn resolve_network_fingerprint(
     proxy: Option<&ProxyConfig>,
     prefetched: &mut Option<ExitProbe>,
 ) -> Result<Option<String>, String> {
+    validate_explicit(config)?;
     if !needs_network_info(config) {
         if config.interface_language.is_none() {
             config.interface_language = config.language.clone();
@@ -250,5 +323,47 @@ mod tests {
         explicit.geolocation = None;
         let mut failed = Some(Err("代理不可用".to_string()));
         assert!(resolve_network_fingerprint(&mut explicit, None, &mut failed).await.unwrap().is_none());
+    }
+
+    #[test]
+    fn legacy_custom_placeholders_are_resolved_from_the_exit() {
+        let mut config: FingerprintConfig = serde_json::from_value(serde_json::json!({
+            "language": "custom", "interface_language": "custom", "timezone": "custom", "geolocation": "custom"
+        }))
+        .unwrap();
+        assert!(needs_network_info(&config));
+        validate_explicit(&config).unwrap();
+        apply_network_info(&mut config, &info("FR", "Europe/Paris")).unwrap();
+        assert_eq!(config.language.as_deref(), Some("fr-FR"));
+        assert_eq!(config.interface_language.as_deref(), Some("fr-FR"));
+        assert_eq!(config.timezone.as_deref(), Some("Europe/Paris"));
+        assert_eq!(config.geolocation.as_deref(), Some("0,0"));
+    }
+
+    #[test]
+    fn explicit_values_must_be_usable_by_the_kernel() {
+        for language in ["en", "fr-FR", "zh-Hans-CN", "es-419", "fil-PH"] {
+            assert!(valid_language(language), "{language}");
+        }
+        for language in ["english", "fr_FR", "fr-fr", "EN-US", "en-US --no-sandbox", "zh-Hans-CN-x"] {
+            assert!(!valid_language(language), "{language}");
+        }
+        for timezone in ["UTC", "Europe/Paris", "America/Argentina/Buenos_Aires", "Etc/GMT+8"] {
+            assert!(valid_timezone(timezone), "{timezone}");
+        }
+        for timezone in ["Paris", "Europe/", "Europe/Paris x", "../etc"] {
+            assert!(!valid_timezone(timezone), "{timezone}");
+        }
+        assert!(valid_geolocation("48.8566,2.3522"));
+        assert!(valid_geolocation(r#"{"latitude":1.5,"longitude":-3}"#));
+        assert!(!valid_geolocation("91,0"));
+        assert!(!valid_geolocation("48.8"));
+
+        let mut config = config();
+        config.timezone = Some("Paris".into());
+        assert!(validate_explicit(&config).unwrap_err().contains("时区"));
+        config.timezone = Some("Europe/Paris".into());
+        config.language = Some("english".into());
+        assert!(validate_explicit(&config).unwrap_err().contains("语言"));
     }
 }

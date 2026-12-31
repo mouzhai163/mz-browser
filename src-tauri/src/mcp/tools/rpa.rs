@@ -48,6 +48,9 @@ struct StepPolicy {
     local_script: bool,
     unsafe_url: bool,
     malformed: bool,
+    /// Typing steps. Runs started over HTTP refuse secret fields at run time (the runner checks the
+    /// focused element); a scheduled run starts later without that check.
+    types_text: bool,
 }
 
 fn is_web_url(url: &str) -> bool {
@@ -65,6 +68,9 @@ fn inspect_step(step: &Value, policy: &mut StepPolicy) {
     let config = &step["config"];
     if matches!(kind, "script" | "execute_js" | "upload" | "upload_file") {
         policy.needs_full_access = true;
+    }
+    if matches!(kind, "input" | "fill" | "press_key") {
+        policy.types_text = true;
     }
     // Reading a field value or the raw markup can expose what the page tools hide.
     if matches!(kind, "extract" | "extract_text")
@@ -94,7 +100,13 @@ fn inspect_step(step: &Value, policy: &mut StepPolicy) {
 
 fn inspect(steps: impl IntoIterator<Item = Value>) -> StepPolicy {
     let mut policy =
-        StepPolicy { needs_full_access: false, local_script: false, unsafe_url: false, malformed: false };
+        StepPolicy {
+            needs_full_access: false,
+            local_script: false,
+            unsafe_url: false,
+            malformed: false,
+            types_text: false,
+        };
     for step in steps {
         inspect_step(&step, &mut policy);
     }
@@ -260,7 +272,14 @@ async fn require_can_schedule(
     for env in environments {
         service.require_environment(env.as_str().unwrap_or_default()).await?;
     }
-    enforce(service, &inspect(steps))
+    let policy = inspect(steps);
+    enforce(service, &policy)?;
+    if policy.types_text && !service.config().access.full_page_access_enabled {
+        return Err(McpToolError::invalid_params(
+            "Scheduling a task with input or key steps needs full page access: scheduled runs cannot apply the password-field check",
+        ));
+    }
+    Ok(())
 }
 
 fn environment_list(value: &Value) -> Vec<Value> {
@@ -532,9 +551,15 @@ impl AsyncTool<McpServer> for RunTask {
             service.require_environment(env.as_str().unwrap_or_default()).await?;
         }
         enforce(service, &inspect(stored_steps(&detail)))?;
+        // without full page access the runner refuses to type into password, code and card fields
+        let protect = !service.config().access.full_page_access_enabled;
         ok(rpa_bridge::call(
             "run",
-            json!({ "taskUuid": input.task_uuid, "variables": input.variables }),
+            json!({
+                "taskUuid": input.task_uuid,
+                "variables": input.variables,
+                "protectSecretFields": protect,
+            }),
         )
         .await?)
     }
@@ -620,6 +645,14 @@ mod tests {
         ] }]);
         assert!(policy(nested).needs_full_access);
         assert!(policy(json!([{ "type": "upload", "config": {} }])).needs_full_access);
+    }
+
+    #[test]
+    fn typing_steps_are_found_in_both_forms_and_inside_branches() {
+        assert!(policy(json!([{ "type": "input", "config": { "text": "x" } }])).types_text);
+        assert!(policy(json!([{ "type": "fill", "config": {} }])).types_text);
+        assert!(policy(json!([{ "type": "loop", "body": [{ "type": "press_key", "config": {} }] }])).types_text);
+        assert!(!policy(json!([{ "type": "click", "config": {} }])).types_text);
     }
 
     #[test]

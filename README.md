@@ -29,7 +29,7 @@ Data stays on your machine by default. There are no user accounts, no cloud serv
 - **Stable environments**: the fingerprint is derived from the environment ID and survives restarts, the full browser version is fixed at creation, and kernels are never updated without your say.
 - **Launch guarantee**: an environment only counts as started once the browser confirms its fingerprint config was applied. Otherwise the launch fails instead of opening pages with a default fingerprint.
 - **Strict isolation**: a separate data directory per environment; cookies, localStorage and IndexedDB are never shared.
-- **Real input**: RPA uses real mouse and keyboard events with human-like movement and typing, so pages see `isTrusted=true`. Scripts run in an isolated world that pages cannot observe.
+- **Real input**: RPA clicks, typing and key presses go through browser protocol input with human-like movement and typing, so pages see `isTrusted=true` events. A few controls (selects, date inputs) fall back to setting the value from script and firing ordinary (`isTrusted=false`) events; built-in page scripts run in an isolated world, while the "Execute JS" step runs in the page's own world. None of this guarantees a page cannot detect automation.
 - **Local-first**: a single-user workbench with local SQLite storage. Neither daily use nor development depends on a cloud service.
 
 ## Features
@@ -102,7 +102,7 @@ A built-in local HTTP API (off by default, bound to `127.0.0.1`, requires an acc
 | Full page access | Read and fill input and password fields; allows RPA script and upload steps |
 | Management | Manage environments, groups, proxies, tags, kernels and RPA tasks |
 
-Running an RPA task requires page actions and every bound environment to be authorized. Script steps that run on the local computer cannot be run through the HTTP API.
+Running an RPA task requires page actions and every bound environment to be authorized. Script steps that run on the local computer cannot be run through the HTTP API. Without full page access, a task started over the HTTP API does not type into password, verification code or card fields (judged by the field that actually has focus), and scheduling a task with input or key steps also needs full page access, because scheduled runs cannot apply that check.
 
 **Setup**
 
@@ -241,7 +241,7 @@ The portable build is a zip archive. Unzip it to any writable folder and run `mz
 
 ### Run from source
 
-Requires Node.js 20+, pnpm, a Rust toolchain and the Tauri system dependencies.
+Requires Node.js (24 recommended, same as CI; building needs at least 20.19 or 22.12, the frontend tests need at least 22.12), pnpm 9, a Rust toolchain and the Tauri system dependencies.
 
 ```powershell
 pnpm install --frozen-lockfile
