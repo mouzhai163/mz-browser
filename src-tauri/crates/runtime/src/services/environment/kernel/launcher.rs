@@ -1,4 +1,5 @@
 use super::cdp::CdpEndpointManager;
+use super::chain;
 use super::gecko;
 use super::job::JobManager;
 use super::user_args::user_browser_args;
@@ -133,10 +134,29 @@ pub async fn launch_browser(
         }
     };
 
+    // 链式代理：浏览器只连本机的转发端口，每次启动用新的
+    let chain_session = chain::begin(&env_id).await;
+    let browser_proxy = match chain::for_browser(&env_id, request.proxy.clone()).await {
+        Ok(proxy) => proxy,
+        Err(message) => {
+            let error = RuntimeError::Internal(message);
+            fail_launch(
+                &env_id,
+                "proxy",
+                &error,
+                cdp_endpoint_manager,
+                job_manager,
+                status_manager,
+                events,
+            )
+            .await;
+            return Err(error);
+        }
+    };
     let launch_config = LaunchConfig {
         env_uuid: env_id.clone(),
         user_data_dir: request.user_data_dir.clone(),
-        proxy: request.proxy.clone(),
+        proxy: browser_proxy,
         kernel_version: None,
         extensions: None,
         custom_flags: None,
@@ -229,7 +249,9 @@ pub async fn launch_browser(
 
     let watched_env_id = env_id.clone();
     tokio::spawn(async move {
-        match browser.wait().await {
+        let exit_status = browser.wait().await;
+        chain::end(&watched_env_id, chain_session).await;
+        match exit_status {
             Ok(status) => log_info(
                 "kernel",
                 format!(
@@ -336,6 +358,7 @@ async fn fail_launch(
     status_manager: Arc<EnvironmentStatusManager>,
     events: EventPublisher,
 ) {
+    chain::close_port(env_id).await;
     job_manager.remove(env_id).await;
     cdp_endpoint_manager.remove(env_id).await;
     status_manager.set_status(env_id, EnvironmentStatus::Error).await;
@@ -806,6 +829,8 @@ pub async fn refresh_proxy(
         return Err(RuntimeError::Internal(format!("环境 {} 未连接", env_id)));
     }
 
+    let chained = proxy.as_ref().is_some_and(|proxy| proxy.front.is_some());
+    let proxy = chain::for_browser(&env_id, proxy).await.map_err(RuntimeError::Internal)?;
     let proxy_payload = match proxy {
         Some(proxy) => serde_json::to_vec(&proxy)
             .map_err(|error| RuntimeError::Serialization(error.to_string()))?,
@@ -813,6 +838,9 @@ pub async fn refresh_proxy(
     };
 
     manager.send_event(&env_id, Topic::ProxySet, proxy_payload).await?;
+    if !chained {
+        chain::close_port(&env_id).await;
+    }
     let _ = events.emit(
         "environment.proxy_refreshed",
         &serde_json::json!({ "env_uuid": env_id }),

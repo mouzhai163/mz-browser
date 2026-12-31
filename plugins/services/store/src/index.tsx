@@ -50,10 +50,15 @@ export {
   getEnvironmentLocalProxyBindings,
   setEnvironmentLocalProxyBinding,
   removeEnvironmentLocalProxyBinding,
+  getEnvironmentFrontProxies,
+  setEnvironmentFrontProxy,
 } from './stores/environment-local-proxy-binding';
 export type {
   EnvironmentLocalProxyBinding,
   EnvironmentLocalProxyBindingMap,
+  EnvironmentFrontProxyBinding,
+  EnvironmentFrontProxyBindingMap,
+  FrontProxySelection,
 } from './stores/environment-local-proxy-binding';
 export { useMihomoRuntimeStore } from './stores/mihomo-runtime';
 

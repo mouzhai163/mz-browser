@@ -3,7 +3,9 @@ import { invoke } from '@/lib/tauri';
 import type { Environment, GroupItem, TagItem } from '../types';
 import { listEnvironments, listRecycleBin, listGroups, listTags } from '../api';
 import {
+  getEnvironmentFrontProxies,
   getEnvironmentLocalProxyBindings,
+  type EnvironmentFrontProxyBindingMap,
   type EnvironmentLocalProxyBindingMap,
 } from '../../../../services/store/src';
 import type { EnvironmentViewType } from '../stores/filters-store';
@@ -33,10 +35,25 @@ interface UseEnvironmentsParams {
   viewType?: EnvironmentViewType;
 }
 
-function applyLocalProxyBindings(
+interface ProxyExtras {
+  bindings: EnvironmentLocalProxyBindingMap;
+  fronts: EnvironmentFrontProxyBindingMap;
+  localProxies: MihomoLocalProxyRecord[];
+}
+
+/** 本地节点绑定和前置节点存在本机设置里，不在环境数据里，列表要另外读 */
+async function loadProxyExtras(): Promise<ProxyExtras> {
+  const [bindings, fronts, localProxies] = await Promise.all([
+    getEnvironmentLocalProxyBindings().catch(() => ({})),
+    getEnvironmentFrontProxies().catch(() => ({})),
+    getLocalMihomoProxyRecords().catch(() => []),
+  ]);
+  return { bindings, fronts, localProxies };
+}
+
+function applyProxyExtras(
   environments: Environment[],
-  bindings: EnvironmentLocalProxyBindingMap,
-  localProxies: MihomoLocalProxyRecord[]
+  { bindings, fronts, localProxies }: ProxyExtras
 ): Environment[] {
   if (environments.length === 0) {
     return environments;
@@ -47,7 +64,10 @@ function applyLocalProxyBindings(
   return environments.map((environment) => {
     const binding = bindings[environment.uuid];
     if (!binding) {
-      return environment;
+      const front = fronts[environment.uuid];
+      return front && environment.proxy
+        ? { ...environment, front_proxy: { source: front.source, name: front.name } }
+        : environment;
     }
 
     const localProxy = localProxyMap.get(binding.node_name);
@@ -87,11 +107,7 @@ export function useEnvironments({ page, pageSize, groupUuid, keyword, tagUuids, 
         page_size: pageSize,
         filters: Object.keys(filters).length > 0 ? filters : undefined,
       });
-      const [bindings, localProxies] = await Promise.all([
-        getEnvironmentLocalProxyBindings().catch(() => ({})),
-        getLocalMihomoProxyRecords().catch(() => []),
-      ]);
-      setEnvironments(applyLocalProxyBindings(response.items ?? [], bindings, localProxies));
+      setEnvironments(applyProxyExtras(response.items ?? [], await loadProxyExtras()));
       setTotal(response.total ?? 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : '未知错误');
@@ -128,7 +144,7 @@ export function useEnvironments({ page, pageSize, groupUuid, keyword, tagUuids, 
       try {
         // 已打开视图：从 Tauri 获取运行中的环境 ID，然后在客户端过滤
         if (viewType === 'opened') {
-          const [connectedEnvIds, allEnvsData, groupsData, tagsData, bindings, localProxies] =
+          const [connectedEnvIds, allEnvsData, groupsData, tagsData, proxyExtras] =
             await Promise.all([
             invoke<string[]>('get_connected_environments').catch(() => []),
             listEnvironments({
@@ -138,18 +154,16 @@ export function useEnvironments({ page, pageSize, groupUuid, keyword, tagUuids, 
             }),
             listGroups().catch(() => []),
             listTags().catch(() => []),
-            getEnvironmentLocalProxyBindings().catch(() => ({})),
-            getLocalMihomoProxyRecords().catch(() => []),
+            loadProxyExtras(),
           ]);
 
           if (!cancelled) {
             // 过滤出运行中的环境
-            const connectedEnvs = applyLocalProxyBindings(
+            const connectedEnvs = applyProxyExtras(
               (allEnvsData.items ?? []).filter((env) =>
               connectedEnvIds.includes(env.uuid)
               ),
-              bindings,
-              localProxies
+              proxyExtras
             );
 
             // 客户端分页
@@ -172,7 +186,7 @@ export function useEnvironments({ page, pageSize, groupUuid, keyword, tagUuids, 
         if (tagUuids && tagUuids.length > 0) filters.tag_uuids = tagUuids;
 
         const apiCall = viewType === 'trash' ? listRecycleBin : listEnvironments;
-        const [envsData, groupsData, tagsData, bindings, localProxies] = await Promise.all([
+        const [envsData, groupsData, tagsData, proxyExtras] = await Promise.all([
           apiCall({
             page,
             page_size: pageSize,
@@ -180,12 +194,11 @@ export function useEnvironments({ page, pageSize, groupUuid, keyword, tagUuids, 
           }),
           listGroups().catch(() => []),
           listTags().catch(() => []),
-          getEnvironmentLocalProxyBindings().catch(() => ({})),
-          getLocalMihomoProxyRecords().catch(() => []),
+          loadProxyExtras(),
         ]);
 
         if (!cancelled) {
-          setEnvironments(applyLocalProxyBindings(envsData.items ?? [], bindings, localProxies));
+          setEnvironments(applyProxyExtras(envsData.items ?? [], proxyExtras));
           setTotal(envsData.total ?? 0);
           setGroups(groupsData ?? []);
           setTags(tagsData ?? []);

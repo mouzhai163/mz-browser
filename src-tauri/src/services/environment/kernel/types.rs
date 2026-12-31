@@ -18,6 +18,9 @@ pub struct BrowserProxyConfigPayload {
     pub bypass_list: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth: Option<std::collections::HashMap<String, BrowserProxyAuthPayload>>,
+    /// 链式代理的第一跳：先连它，再经它连上面的 server。只给运行时用，不会发给浏览器
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<Box<BrowserProxyConfigPayload>>,
 }
 
 /// 内核准备状态事件 payload（前端监听 kernel-prepare-status）
@@ -47,6 +50,9 @@ pub struct ProxyConfig {
     pub proxy_type: String,
     pub username: Option<String>,
     pub password: Option<crate::infrastructure::proxy::types::ProxyPassword>,
+    /// 链式代理的前置节点：先连它，再经它连这个代理
+    #[serde(default)]
+    pub front: Option<Box<ProxyConfig>>,
 }
 
 impl ProxyConfig {
@@ -65,7 +71,21 @@ impl ProxyConfig {
         Ok(self)
     }
 
-    /// 转换为 infrastructure 层的 ProxyConfig
+    /// 开一个本机转发端口，按这个配置（可以是链式）连出去。返回值丢掉时端口关闭
+    pub async fn start_forwarder(
+        &self,
+    ) -> Result<::runtime::services::environment::kernel::socks_forward::Forwarder, String> {
+        use ::runtime::services::environment::kernel::{
+            socks_forward::{Forwarder, Upstream},
+            types::BrowserProxyConfigPayload as RuntimePayload,
+        };
+        let payload: RuntimePayload = serde_json::to_value(self.to_browser_proxy_config())
+            .and_then(serde_json::from_value)
+            .map_err(|error| error.to_string())?;
+        Forwarder::start(Upstream::from_proxy(Some(&payload))?).await
+    }
+
+    /// 转换为 infrastructure 层的 ProxyConfig（只含这一跳，不含前置节点）
     pub fn to_infrastructure_proxy_config(
         &self,
     ) -> crate::infrastructure::proxy::types::ProxyConfig {
@@ -110,6 +130,7 @@ impl ProxyConfig {
             server: endpoint,
             bypass_list: None,
             auth,
+            front: self.front.as_deref().map(|front| Box::new(front.to_browser_proxy_config())),
         }
     }
 }
@@ -179,6 +200,12 @@ pub struct BatchLaunchResult {
     pub env_uuid: String,
     pub success: bool,
     pub error: Option<String>,
+}
+
+impl BatchLaunchResult {
+    pub fn failure(env_uuid: String, error: &crate::core::error::Error) -> Self {
+        Self { env_uuid, success: false, error: Some(error.format_for_frontend()) }
+    }
 }
 
 /// Environment-scoped CDP endpoint metadata.

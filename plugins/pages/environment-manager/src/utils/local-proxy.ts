@@ -89,3 +89,11 @@ export function buildMissingLocalProxySummary(nodeName: string): ProxySummary {
     local_missing: true,
   };
 }
+
+/** 前置节点和代理 IP 选成了同一个 */
+export function isFrontProxyConflict(
+  front: { source: 'local' | 'remote'; key: string } | null,
+  proxyUuids: ReadonlySet<string>
+): boolean {
+  return front?.source === 'remote' && proxyUuids.has(front.key);
+}

@@ -424,6 +424,7 @@ export function CreateWindowContent({
                 proxySourceMode={windowConfig.windowInfo.proxySourceMode}
                 proxyUuids={windowConfig.windowInfo.proxyUuids}
                 localProxyNodeNames={windowConfig.windowInfo.localProxyNodeNames}
+                frontProxy={windowConfig.windowInfo.frontProxy ?? null}
                 createCount={isEditMode ? 1 : createCount}
                 onBasicSettingsChange={(value) => handleConfigUpdate('basicSettings', value)}
                 onAdvancedSettingsChange={(value) =>
@@ -435,6 +436,7 @@ export function CreateWindowContent({
                     proxySourceMode: value.mode,
                     proxyUuids: value.remoteProxyUuids,
                     localProxyNodeNames: value.localProxyNodeNames,
+                    frontProxy: value.frontProxy,
                   })
                 }
               />

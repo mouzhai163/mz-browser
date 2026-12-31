@@ -51,6 +51,8 @@ pub fn register_handles() -> impl Fn(Invoke<tauri::Wry>) -> bool + Send + Sync +
         environment::batch_stop_environments,
         environment::stop_environment,
         environment::refresh_environment_proxy,
+        environment::test_chained_proxy,
+        environment::get_first_hop_statuses,
         environment::get_connected_environments,
         environment::get_environment_cdp_endpoint,
         environment::list_environment_rpa_tabs,

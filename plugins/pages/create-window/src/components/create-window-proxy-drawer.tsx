@@ -1,7 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { invoke } from '@/lib/tauri';
 import {
   Loader2,
   Plus,
@@ -57,14 +56,18 @@ import type { ProxySourceMode } from '../types';
 import {
   listProxies,
   deleteProxy,
+  testProxyWithFront,
   type ProxyItem,
 } from '../../../environment-manager/src/api';
 // @ts-ignore - Cross-plugin import
 import {
   getLocalMihomoProxyRecords,
+  isFrontProxyConflict,
   mapLocalMihomoProxyToProxyCandidate,
   type EnvironmentProxyCandidate,
 } from '../../../environment-manager/src/utils';
+import { FrontProxySelect } from '../../../environment-manager/src/components/front-proxy-select';
+import type { FrontProxySelection } from '../../../../services/store/src';
 import { CreateWindowCreateProxyDialog } from './create-window-create-proxy-dialog';
 
 interface CreateWindowProxyDrawerProps {
@@ -72,12 +75,14 @@ interface CreateWindowProxyDrawerProps {
   selectedProxyMode: ProxySourceMode;
   selectedProxyUuids: string[];
   selectedLocalProxyNodeNames: string[];
+  selectedFrontProxy: FrontProxySelection | null;
   maxCount?: number;
   onOpenChange: (open: boolean) => void;
   onConfirm: (value: {
     mode: ProxySourceMode;
     remoteProxyUuids: string[];
     localProxyNodeNames: string[];
+    frontProxy: FrontProxySelection | null;
   }) => void;
 }
 
@@ -156,6 +161,7 @@ export function CreateWindowProxyDrawer({
   selectedProxyMode,
   selectedProxyUuids,
   selectedLocalProxyNodeNames,
+  selectedFrontProxy,
   maxCount,
   onOpenChange,
   onConfirm,
@@ -172,6 +178,7 @@ export function CreateWindowProxyDrawer({
 
   const [proxyTestResults, setProxyTestResults] = useState<Map<string, ProxyTestResult>>(new Map());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [frontProxy, setFrontProxy] = useState<FrontProxySelection | null>(null);
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState<number>(1);
 
@@ -219,11 +226,19 @@ export function CreateWindowProxyDrawer({
     setSelectedIds(
       new Set(selectedProxyMode === 'local' ? selectedLocalProxyNodeNames : selectedProxyUuids)
     );
+    setFrontProxy(selectedFrontProxy);
+    setProxyTestResults(new Map());
     setSearchQuery('');
     setPage(1);
     void loadProxies();
     void loadLocalProxies();
-  }, [open, selectedProxyMode, selectedProxyUuids, selectedLocalProxyNodeNames]);
+  }, [
+    open,
+    selectedProxyMode,
+    selectedProxyUuids,
+    selectedLocalProxyNodeNames,
+    selectedFrontProxy,
+  ]);
 
   const loadProxies = async () => {
     setLoadingProxies(true);
@@ -276,11 +291,20 @@ export function CreateWindowProxyDrawer({
   };
 
   const handleConfirm = () => {
+    if (proxySourceMode === 'remote' && isFrontProxyConflict(frontProxy, selectedIds)) {
+      toast.warning(t('dialog.proxy.front.conflictError', { ns: 'environment' }));
+      return;
+    }
+    if (proxySourceMode === 'remote' && frontProxy && selectedIds.size === 0) {
+      toast.warning(t('dialog.proxy.front.needsExit', { ns: 'environment' }));
+      return;
+    }
     const values = Array.from(selectedIds);
     onConfirm({
       mode: proxySourceMode,
       remoteProxyUuids: proxySourceMode === 'remote' ? values : [],
       localProxyNodeNames: proxySourceMode === 'local' ? values : [],
+      frontProxy: proxySourceMode === 'remote' ? frontProxy : null,
     });
     onOpenChange(false);
   };
@@ -288,21 +312,9 @@ export function CreateWindowProxyDrawer({
   const handleTestProxy = async (proxy: EnvironmentProxyCandidate) => {
     setProxyTestResults((prev) => new Map(prev).set(proxy.uuid, { status: 'testing' }));
 
+    const front = proxy.source === 'remote' ? frontProxy : null;
     try {
-      const result = await invoke<{
-        success: boolean;
-        ip_info?: { ip: string; country: string; country_code: string };
-        latency_ms?: number;
-        error?: string;
-      }>('test_proxy', {
-        config: {
-          proxy_type: proxy.proxy_type,
-          host: proxy.host,
-          port: proxy.port,
-          username: proxy.username || null,
-          password: proxy.password ? { value: proxy.password, encrypted: false } : null,
-        },
-      });
+      const result = await testProxyWithFront(proxy, front);
 
       if (result.success && result.ip_info) {
         setProxyTestResults((prev) =>
@@ -317,6 +329,10 @@ export function CreateWindowProxyDrawer({
         return;
       }
 
+      // 链式代理说明断在哪一跳
+      if (front && result.error) {
+        toast.error(result.error);
+      }
       setProxyTestResults((prev) =>
         new Map(prev).set(proxy.uuid, {
           status: 'unhealthy',
@@ -468,7 +484,7 @@ export function CreateWindowProxyDrawer({
         ),
       },
     ],
-    [proxyTestResults, t]
+    [proxyTestResults, t, frontProxy]
   );
 
   const renderPageItems = () => {
@@ -571,6 +587,19 @@ export function CreateWindowProxyDrawer({
               </div>
             </div>
 
+            {proxySourceMode === 'remote' && (
+              <FrontProxySelect
+                value={frontProxy}
+                onChange={(next) => {
+                  setFrontProxy(next);
+                  // 换了前置节点，之前的检测结果就不算数了
+                  setProxyTestResults(new Map());
+                }}
+                localProxies={localProxies}
+                remoteProxies={remoteProxies}
+                excludedUuids={selectedIds}
+              />
+            )}
             <div className="flex items-center justify-between gap-2">
               <div className="relative group w-[320px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-primary" />

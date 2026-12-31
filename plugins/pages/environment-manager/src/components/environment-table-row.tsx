@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useDefaultBrowserStore } from '../stores/default-browser-store';
+import { useFirstHopStore } from '../../../../services/environment/src';
 import { cn } from '@/lib/utils';
 import { FaApple, FaFirefoxBrowser, FaLinux, FaWindows } from 'react-icons/fa';
 import { SiGooglechrome } from 'react-icons/si';
@@ -19,6 +20,7 @@ import {
   Square,
   Download,
   Network,
+  Waypoints,
   PlusCircle,
   List,
   User,
@@ -173,8 +175,10 @@ function ProxyCellContent({
   noProxyText: string;
   unsetText: string;
 }) {
+  const { t } = useTranslation('environment');
+  const brokenHop = useFirstHopStore((state) => state.broken[environment.uuid]);
   if (environment.proxy) {
-    const { proxy } = environment;
+    const { proxy, front_proxy: front } = environment;
     // 有两位国家代码就显示成标签；只有国家全名时放在城市后面，不塞进标签里
     const countryName = proxy.country?.trim() ?? '';
     const flagCode = proxy.country_code?.trim() || (/^[A-Za-z]{2}$/.test(countryName) ? countryName : '');
@@ -185,12 +189,17 @@ function ProxyCellContent({
         <TooltipTrigger asChild>
           <button
             onClick={onOpenProxyDialog}
-            className="h-6 w-6 flex items-center justify-center rounded hover:bg-accent cursor-pointer"
+            className="relative h-6 w-6 flex items-center justify-center rounded hover:bg-accent cursor-pointer"
           >
             {isLocalProxy ? (
               <Network className="h-4 w-4 text-muted-foreground" />
+            ) : front ? (
+              <Waypoints className="h-4 w-4 text-muted-foreground" />
             ) : (
               <Globe className="h-4 w-4 text-muted-foreground" />
+            )}
+            {brokenHop && (
+              <span className="absolute right-0 top-0 h-2 w-2 rounded-full border border-background bg-amber-500" />
             )}
           </button>
         </TooltipTrigger>
@@ -203,6 +212,11 @@ function ProxyCellContent({
               </span>
             )}
             <div className="flex flex-col">
+              {front && (
+                <span className="text-[10px]">
+                  {t('dialog.proxy.front.via', { name: front.name })}
+                </span>
+              )}
               <span className="font-mono text-xs">
                 {proxy.name}
                 {isLocalProxy && <span className="ml-1 text-[10px] text-muted-foreground">LOCAL</span>}
@@ -211,6 +225,13 @@ function ProxyCellContent({
                 {proxy.host}:{proxy.port}
               </span>
               {location && <span className="text-[10px] text-muted-foreground">{location}</span>}
+              {brokenHop && (
+                <span className="text-[10px] text-amber-600">
+                  {t(brokenHop.chained ? 'dialog.proxy.front.broken' : 'dialog.proxy.front.localBroken', {
+                    name: brokenHop.name,
+                  })}
+                </span>
+              )}
               {proxy.local_missing && (
                 <span className="text-[10px] text-amber-600">本地代理不可用</span>
               )}
@@ -754,12 +775,9 @@ export function EnvironmentTableRow({
         setIsLocalStopping(true);
       }
       await operations.toggleEnvironment(environment.uuid, String(index));
-    } catch (e) {
-      // 失败时重置本地停止状态
+    } catch {
+      // 失败时重置本地停止状态。原因由 toggleEnvironment 提示，这里再弹一条会盖住它
       setIsLocalStopping(false);
-      toast.error(
-        e instanceof Error ? e.message : t('table.actions.toggleFailed') || '切换状态失败'
-      );
     }
   };
 

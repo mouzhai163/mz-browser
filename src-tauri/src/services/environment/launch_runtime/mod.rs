@@ -6,17 +6,17 @@ mod paths;
 mod proxy;
 mod types;
 
-use futures::future::try_join_all;
+use futures::future::join_all;
 use tauri::{AppHandle, Manager};
 
 use crate::{
     app::handle::get_app_handle,
-    core::error::Result,
+    core::error::{Error, Result},
     domain::environment::KernelEngine,
     infrastructure::persistence::tauri_store,
     services::environment::{
         AccountInfo, BatchLaunchRequest, BatchLaunchResult, CookieGroup, ExtensionInfo,
-        KernelService, KernelStatusEmitter, ProxyConfig,
+        KernelService, KernelStatusEmitter, ProxyConfig, proxy_chain,
     },
 };
 
@@ -25,13 +25,15 @@ use self::{
     fingerprint::build_fingerprint_config,
     kernel::resolve_kernel_launch,
     paths::get_launch_paths,
-    proxy::resolve_proxy_config,
     types::{EnvironmentProxyLike, LaunchPaths},
 };
+
+pub use self::proxy::{FirstHop, FrontSelection, FrontSource, ResolvedProxy};
 
 pub struct EnvironmentLaunchRuntimeService;
 
 const ENVIRONMENT_LOCAL_PROXY_BINDINGS_STORE_KEY: &str = "environment.local_proxy_bindings";
+const ENVIRONMENT_FRONT_PROXY_BINDINGS_STORE_KEY: &str = "environment.front_proxy_bindings";
 const MIHOMO_LOCAL_PROXIES_STORE_KEY: &str = "mihomo.local_proxies";
 
 impl EnvironmentLaunchRuntimeService {
@@ -116,20 +118,54 @@ impl EnvironmentLaunchRuntimeService {
         display_ids_by_env_uuid: Option<std::collections::HashMap<String, String>>,
     ) -> Result<Vec<BatchLaunchResult>> {
         let app = get_app_handle()?;
-        let requests = try_join_all(env_uuids.into_iter().map(|env_uuid| {
+        // 一个环境准备失败（比如前置节点没开）只影响它自己，其他的照常启动
+        let prepared = join_all(env_uuids.into_iter().map(|env_uuid| {
             let display_id =
                 display_ids_by_env_uuid.as_ref().and_then(|items| items.get(&env_uuid).cloned());
-            Self::build_launch_request(
+            let request = Self::build_launch_request(
                 app.clone(),
-                env_uuid,
+                env_uuid.clone(),
                 &launch_paths,
                 status_emitter.clone(),
                 display_id,
-            )
+            );
+            async move { request.await.map_err(|error| BatchLaunchResult::failure(env_uuid, &error)) }
         }))
-        .await?;
+        .await;
+        let mut requests = Vec::with_capacity(prepared.len());
+        let mut results = Vec::new();
+        for item in prepared {
+            match item {
+                Ok(request) => requests.push(request),
+                Err(failure) => results.push(failure),
+            }
+        }
+        if !requests.is_empty() {
+            results.extend(KernelService::batch_launch_environments(app, requests, status_emitter).await?);
+        }
+        Ok(results)
+    }
 
-        KernelService::batch_launch_environments(app, requests, status_emitter).await
+    /// 环境的代理设置改了：让正在运行的浏览器按保存的设置切换
+    pub async fn refresh_environment_proxy(env_uuid: String) -> Result<()> {
+        let app = get_app_handle()?;
+        let detail = get_environment_launch_detail(&env_uuid).await?;
+        let has_proxy = detail.environment.as_ref().is_some_and(|env| env.proxy_uuid.is_some());
+        let resolved = resolve_environment_proxy(&app, &env_uuid, detail.proxy).await?;
+        if resolved.is_none() && has_proxy {
+            return Err(missing_proxy());
+        }
+        proxy_chain::apply_to_running(&app, env_uuid, resolved).await
+    }
+
+    /// 检测“前置节点 + 代理 IP”整条链路，返回最终出口
+    pub async fn test_chained_proxy(
+        app: &AppHandle,
+        exit: ProxyConfig,
+        front: FrontSelection,
+    ) -> std::result::Result<crate::infrastructure::proxy::IpInfo, String> {
+        let front = resolve_front(app, &front).await?;
+        proxy_chain::test_chain(app, proxy::chain(front, Some(exit))?).await
     }
 
     async fn build_launch_request(
@@ -147,9 +183,15 @@ impl EnvironmentLaunchRuntimeService {
 
         // Resolve policy before downloads or process creation. Broken bindings
         // must never be interpreted as an explicit choice to use direct access.
-        let proxy = resolve_environment_proxy_config(&app, &env.uuid, detail.proxy.clone())?;
-        if proxy.is_none() && env.proxy_uuid.is_some() {
-            return Err("环境绑定的代理已不存在或不可访问，已阻止无代理启动".into());
+        let resolved = resolve_environment_proxy(&app, &env.uuid, detail.proxy.clone()).await?;
+        if resolved.is_none() && env.proxy_uuid.is_some() {
+            return Err(missing_proxy());
+        }
+        let proxy = resolved.as_ref().map(|resolved| resolved.config.clone());
+        // 用到本地节点或前置节点的环境，不管语言时区怎么设置，连不上就不打开浏览器
+        let guarded = resolved.as_ref().filter(|resolved| resolved.first_hop.is_some());
+        if let Some(hop) = guarded.and_then(|resolved| resolved.first_hop.as_ref()) {
+            proxy_chain::ensure_first_hop(&app, hop).await?;
         }
 
         // 出口检测（语言/时区/定位“基于 IP”时要用）只依赖代理和指纹配置，和内核无关：
@@ -163,7 +205,9 @@ impl EnvironmentLaunchRuntimeService {
                 status_emitter.clone(),
             ),
             async {
-                if crate::services::environment::kernel::network_fingerprint::needs_exit_probe(&probe_config) {
+                if let Some(resolved) = guarded {
+                    Some(proxy_chain::check_exit(resolved).await)
+                } else if crate::services::environment::kernel::network_fingerprint::needs_exit_probe(&probe_config) {
                     Some(
                         crate::services::environment::kernel::network_fingerprint::prefetch_exit(proxy.as_ref())
                             .await,
@@ -174,6 +218,9 @@ impl EnvironmentLaunchRuntimeService {
             }
         );
         let resolved_kernel = resolved_kernel?;
+        if let (Some(_), Some(Err(problem))) = (guarded, &exit_probe) {
+            return Err(Error::EnvironmentProxyBlocked(problem.clone()));
+        }
 
         let mut fingerprint_config = build_fingerprint_config(detail.config.as_ref());
         if let (Some(user_agent), Some(major)) =
@@ -237,18 +284,81 @@ impl EnvironmentLaunchRuntimeService {
     }
 }
 
-fn resolve_environment_proxy_config(
+fn missing_proxy() -> Error {
+    Error::EnvironmentProxyBlocked("环境绑定的代理已不存在或不可访问，已阻止无代理启动".into())
+}
+
+/// 环境要用的代理：绑了本地节点就用节点；否则用代理 IP，选了前置节点就接在前面。
+/// 任何数据缺失或损坏都报错，只有两种都没设置才是直连（返回 None）
+async fn resolve_environment_proxy(
     app: &AppHandle,
     env_uuid: &str,
     remote_proxy: Option<EnvironmentProxyLike>,
-) -> Result<Option<ProxyConfig>> {
-    resolve_proxy_config(
-        env_uuid,
-        tauri_store::get_store_key_checked(app, ENVIRONMENT_LOCAL_PROXY_BINDINGS_STORE_KEY)?,
-        tauri_store::get_store_key_checked(app, MIHOMO_LOCAL_PROXIES_STORE_KEY)?,
-        remote_proxy,
-    )
-    .map_err(Into::into)
+) -> Result<Option<ResolvedProxy>> {
+    resolve_from_store(app, env_uuid, remote_proxy).await.map_err(Error::EnvironmentProxyBlocked)
+}
+
+async fn resolve_from_store(
+    app: &AppHandle,
+    env_uuid: &str,
+    remote_proxy: Option<EnvironmentProxyLike>,
+) -> std::result::Result<Option<ResolvedProxy>, String> {
+    let read = |key| tauri_store::get_store_key_checked(app, key);
+    if let Some(node) = proxy::local_binding(env_uuid, read(ENVIRONMENT_LOCAL_PROXY_BINDINGS_STORE_KEY)?)? {
+        return proxy::local_node(&node, read(MIHOMO_LOCAL_PROXIES_STORE_KEY)?).map(Some);
+    }
+    let front = proxy::front_binding(env_uuid, read(ENVIRONMENT_FRONT_PROXY_BINDINGS_STORE_KEY)?)?;
+    let exit = remote_proxy.map(proxy::remote_proxy).transpose()?;
+    match front {
+        Some(front) => proxy::chain(resolve_front(app, &front).await?, exit).map(Some),
+        None => Ok(exit.map(|config| ResolvedProxy { config, first_hop: None })),
+    }
+}
+
+async fn resolve_front(
+    app: &AppHandle,
+    front: &FrontSelection,
+) -> std::result::Result<ResolvedProxy, String> {
+    match front.source {
+        FrontSource::Local => proxy::local_node(
+            &front.key,
+            tauri_store::get_store_key_checked(app, MIHOMO_LOCAL_PROXIES_STORE_KEY)?,
+        ),
+        FrontSource::Remote => {
+            let gone = || "选的前置节点已从代理列表里删除，已阻止启动；请重新选择".to_string();
+            let uuid = uuid::Uuid::parse_str(&front.key).map_err(|_| gone())?;
+            let context = app.state::<business::svc_ctx::SvcCtx>();
+            let proxy = business::services::proxies::get_proxy_service(&context, uuid)
+                .await
+                .map_err(|_| gone())?;
+            proxy::remote_front(
+                proxy.name,
+                EnvironmentProxyLike {
+                    host: Some(proxy.host),
+                    port: u16::try_from(proxy.port).ok(),
+                    proxy_type: Some(proxy.proxy_type),
+                    username: proxy.username,
+                    password: proxy.password,
+                },
+            )
+        }
+    }
+}
+
+/// 环境流量的第一跳（没用本地节点和前置节点的返回 None），给运行中监测用
+pub(super) async fn first_hop_of(
+    app: &AppHandle,
+    env_uuid: &str,
+) -> std::result::Result<Option<FirstHop>, String> {
+    let read = |key| tauri_store::get_store_key_checked(app, key);
+    if let Some(node) = proxy::local_binding(env_uuid, read(ENVIRONMENT_LOCAL_PROXY_BINDINGS_STORE_KEY)?)? {
+        return Ok(proxy::local_node(&node, read(MIHOMO_LOCAL_PROXIES_STORE_KEY)?)?.first_hop);
+    }
+    let Some(front) = proxy::front_binding(env_uuid, read(ENVIRONMENT_FRONT_PROXY_BINDINGS_STORE_KEY)?)? else {
+        return Ok(None);
+    };
+    let hop = resolve_front(app, &front).await?.first_hop;
+    Ok(hop.map(|hop| FirstHop { chained: true, ..hop }))
 }
 
 fn normalize_accounts(accounts: Option<Vec<AccountInfo>>) -> Option<Vec<AccountInfo>> {

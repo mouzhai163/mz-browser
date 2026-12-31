@@ -4835,6 +4835,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "log",
+ "native-tls",
  "rand 0.8.5",
  "reqwest",
  "rmp-serde",
@@ -4842,6 +4843,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.17",
  "tokio",
+ "tokio-native-tls",
  "tokio-tungstenite",
  "windows 0.61.3",
 ]

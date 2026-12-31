@@ -75,19 +75,6 @@ export interface ProxyItem {
   environments_count?: number;
 }
 
-export interface TauriProxyConfig {
-  host: string;
-  port: number;
-  proxy_type: string;
-  username?: string;
-  password?:
-    | {
-        value: string;
-        encrypted: boolean;
-      }
-    | undefined;
-}
-
 /** 账号项 */
 export interface AccountItem {
   id: number;
@@ -459,33 +446,33 @@ export async function setEnvironmentProxy(request: SetEnvironmentProxyRequest): 
 /**
  * 设置环境账号
  */
-export function buildTauriProxyConfig(proxy?: ProxyItem | null): TauriProxyConfig | null {
-  if (!proxy?.host || !proxy.port) {
-    return null;
-  }
-
-  return {
-    host: proxy.host,
-    port: proxy.port,
-    proxy_type: proxy.proxy_type || 'http',
-    username: proxy.username || undefined,
-    password: proxy.password
-      ? {
-          value: proxy.password,
-          encrypted: false,
-        }
-      : undefined,
-  };
+/** 让运行中的环境按已保存的代理设置切换。要在设置保存之后调用 */
+export async function refreshEnvironmentProxy(envUuid: string): Promise<void> {
+  await invoke('refresh_environment_proxy', { envUuid });
 }
 
-export async function refreshEnvironmentProxy(
-  envUuid: string,
-  proxy?: ProxyItem | null
-): Promise<void> {
-  await invoke('refresh_environment_proxy', {
-    envUuid,
-    proxy: buildTauriProxyConfig(proxy),
-  });
+export interface ProxyTestResponse {
+  success: boolean;
+  ip_info?: { ip: string; country: string; country_code: string };
+  latency_ms?: number;
+  error?: string;
+}
+
+/** 检测代理；带前置节点时走完整的两跳，结果是网站看到的出口 */
+export async function testProxyWithFront(
+  proxy: Pick<ProxyItem, 'host' | 'port' | 'proxy_type' | 'username' | 'password'>,
+  front: { source: 'local' | 'remote'; key: string } | null
+): Promise<ProxyTestResponse> {
+  const config = {
+    proxy_type: proxy.proxy_type,
+    host: proxy.host,
+    port: proxy.port,
+    username: proxy.username || null,
+    password: proxy.password ? { value: proxy.password, encrypted: false } : null,
+  };
+  return front
+    ? invoke('test_chained_proxy', { config, front: { source: front.source, key: front.key } })
+    : invoke('test_proxy', { config });
 }
 
 export async function setEnvironmentAccounts(

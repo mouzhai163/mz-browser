@@ -155,7 +155,24 @@ pub(super) async fn detect_exit_ip(
         .ok_or_else(|| "出口检测缺少 IP，已阻止启动".to_string())
 }
 
-async fn detect_exit(proxy: Option<&ProxyConfig>) -> Result<IpInfo, String> {
+pub(crate) async fn detect_exit(proxy: Option<&ProxyConfig>) -> Result<IpInfo, String> {
+    // 链式代理：临时开一个转发端口走完整的两跳，检测结果就是网站看到的出口
+    if let Some(chained) = proxy.filter(|proxy| proxy.front.is_some()) {
+        let forwarder = chained.start_forwarder().await?;
+        let local = ProxyConfig {
+            host: "127.0.0.1".to_string(),
+            port: forwarder.port,
+            proxy_type: "socks5".to_string(),
+            username: None,
+            password: None,
+            front: None,
+        };
+        return detect_single_exit(Some(&local)).await;
+    }
+    detect_single_exit(proxy).await
+}
+
+async fn detect_single_exit(proxy: Option<&ProxyConfig>) -> Result<IpInfo, String> {
     // One GeoIP response supplies all automatic fields. A configured proxy is
     // mandatory for this request; no fallback to another network exit is allowed.
     let detected = if let Some(proxy) = proxy {
@@ -298,6 +315,7 @@ mod tests {
             proxy_type: "socks5".into(),
             username: None,
             password: None,
+            front: None,
         };
         let mut config = config();
         config.language = Some("ip".into());

@@ -1,10 +1,11 @@
 mod bidi;
 pub mod cdp;
+mod chain;
 mod gecko;
 mod gecko_relay;
 pub mod job;
 pub mod launcher;
-mod socks_forward;
+pub mod socks_forward;
 pub mod types;
 mod user_args;
 

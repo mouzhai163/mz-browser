@@ -3,6 +3,7 @@
 /// 命令层仅负责参数解析和响应，业务逻辑由服务层处理
 use crate::core::error::Result;
 use crate::domain::environment::{EnvironmentStatus, KernelDetail};
+use crate::infrastructure::proxy::ProxyTestResult;
 use crate::infrastructure::runtime::FingerprintConfig;
 use crate::services::connectivity::ProxyExportItem;
 use crate::services::connectivity::ProxyExportService;
@@ -11,6 +12,7 @@ use crate::services::environment::{
     EnvironmentLaunchRuntimeService, EnvironmentService, KernelService, ProxyConfig,
     RpaTabCloseResult, RpaTabSelection, RpaTabsSnapshot, RunningEnvironment, StartSyncParams,
 };
+use crate::services::environment::{launch_runtime::FrontSelection, proxy_chain::FirstHopStatus};
 use tauri::AppHandle;
 
 // ============================================================================
@@ -121,8 +123,28 @@ pub async fn stop_environment(env_uuid: String) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn refresh_environment_proxy(env_uuid: String, proxy: Option<ProxyConfig>) -> Result<()> {
-    KernelService::refresh_proxy(env_uuid, proxy).await
+pub async fn refresh_environment_proxy(env_uuid: String) -> Result<()> {
+    EnvironmentLaunchRuntimeService::refresh_environment_proxy(env_uuid).await
+}
+
+/// 检测“前置节点 + 代理 IP”整条链路；失败时说明断在哪一跳
+#[tauri::command]
+pub async fn test_chained_proxy(
+    app: AppHandle,
+    config: ProxyConfig,
+    front: FrontSelection,
+) -> Result<ProxyTestResult> {
+    let started = std::time::Instant::now();
+    Ok(match EnvironmentLaunchRuntimeService::test_chained_proxy(&app, config, front).await {
+        Ok(info) => ProxyTestResult::success(info, started.elapsed().as_millis() as u64),
+        Err(problem) => ProxyTestResult::failure(problem),
+    })
+}
+
+/// 运行中环境的本地节点/前置节点状态
+#[tauri::command]
+pub fn get_first_hop_statuses() -> Vec<FirstHopStatus> {
+    crate::services::environment::proxy_chain::statuses()
 }
 
 #[tauri::command]

@@ -29,12 +29,15 @@ import {
   type MihomoLocalProxyRecord,
 } from '../../../environment-manager/src/utils';
 
+import type { FrontProxySelection } from '../../../../services/store/src';
+
 interface NetworkLocationFormProps {
   basicSettings: BasicSettings;
   advancedSettings: AdvancedFingerprintSettings;
   proxySourceMode: ProxySourceMode;
   proxyUuids: string[]; // 代理 UUID 列表
   localProxyNodeNames: string[];
+  frontProxy: FrontProxySelection | null;
   createCount?: number; // 可选，仅在创建模式下使用，用于限制代理选择数量
   onBasicSettingsChange: (value: BasicSettings) => void;
   onAdvancedSettingsChange: (value: AdvancedFingerprintSettings) => void;
@@ -42,6 +45,7 @@ interface NetworkLocationFormProps {
     mode: ProxySourceMode;
     remoteProxyUuids: string[];
     localProxyNodeNames: string[];
+    frontProxy: FrontProxySelection | null;
   }) => void;
 }
 
@@ -126,6 +130,7 @@ export function NetworkLocationForm({
   proxySourceMode,
   proxyUuids,
   localProxyNodeNames,
+  frontProxy,
   createCount,
   onBasicSettingsChange,
   onAdvancedSettingsChange,
@@ -220,6 +225,11 @@ export function NetworkLocationForm({
         </div>
         {selectedProxies.length > 0 ? (
           <div className="space-y-1">
+            {proxySourceMode === 'remote' && frontProxy ? (
+              <p className="text-[11px] text-muted-foreground">
+                {t('windowInfo.frontProxy', { name: frontProxy.name })}
+              </p>
+            ) : null}
             {selectedProxies.map((proxy) => (
               <div key={proxy.key} className="flex items-center gap-1">
                 <div className="flex-1 h-8 px-2 flex items-center text-xs bg-muted rounded overflow-hidden">
@@ -241,6 +251,7 @@ export function NetworkLocationForm({
                         localProxyNodeNames: localProxyNodeNames.filter(
                           (nodeName) => nodeName !== proxy.key
                         ),
+                        frontProxy: null,
                       });
                       return;
                     }
@@ -249,6 +260,7 @@ export function NetworkLocationForm({
                       mode: 'remote',
                       remoteProxyUuids: proxyUuids.filter((uuid) => uuid !== proxy.key),
                       localProxyNodeNames: [],
+                      frontProxy: proxyUuids.length > 1 ? frontProxy : null,
                     });
                   }}
                 >
@@ -395,13 +407,20 @@ export function NetworkLocationForm({
         selectedProxyMode={proxySourceMode}
         selectedProxyUuids={proxyUuids}
         selectedLocalProxyNodeNames={localProxyNodeNames}
+        selectedFrontProxy={frontProxy}
         maxCount={createCount} // 传递最大数量限制
         onOpenChange={setProxyDrawerOpen}
-        onConfirm={({ mode, remoteProxyUuids, localProxyNodeNames: nextLocalProxyNodeNames }) => {
+        onConfirm={({
+          mode,
+          remoteProxyUuids,
+          localProxyNodeNames: nextLocalProxyNodeNames,
+          frontProxy: nextFrontProxy,
+        }) => {
           onProxySelectionChange({
             mode,
             remoteProxyUuids,
             localProxyNodeNames: nextLocalProxyNodeNames,
+            frontProxy: nextFrontProxy,
           });
         }}
       />

@@ -29,5 +29,6 @@ export {
   mapLocalMihomoProxyToProxyCandidate,
   mapLocalMihomoProxyToProxySummary,
   buildMissingLocalProxySummary,
+  isFrontProxyConflict,
 } from './local-proxy';
 export type { MihomoLocalProxyRecord, EnvironmentProxyCandidate } from './local-proxy';

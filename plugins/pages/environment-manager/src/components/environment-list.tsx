@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { ENVIRONMENTS_CHANGED_EVENT } from '@/lib/app-events';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { useFirstHopStore } from '../../../../services/environment/src';
 import { EnvironmentHeader } from './environment-header';
 import { useDefaultBrowserStore } from '../stores/default-browser-store';
 import { EnvironmentTable } from './environment-table';
@@ -107,6 +108,14 @@ export function EnvironmentList() {
     const unlistenPromise = runningEnvsStore.initListener();
     return () => {
       unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  // 本地节点/前置节点断开时在列表里标出来
+  useEffect(() => {
+    const unlistenPromise = useFirstHopStore.getState().initListener();
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
     };
   }, []);
 
