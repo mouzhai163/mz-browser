@@ -52,7 +52,7 @@ pub fn menu_handler(app: &AppHandle, event: MenuEvent) {
             tauri::async_runtime::spawn(async move {
                 if is_app_ready() {
                     if let Some(window) = app_handle.get_webview_window("main") {
-                        let _ = window.show();
+                        let _ = crate::services::window::main_bounds::show(&window);
                         let _ = window.set_focus();
                     }
                 } else {
@@ -63,6 +63,7 @@ pub fn menu_handler(app: &AppHandle, event: MenuEvent) {
         }
         "quit" => {
             println!("quit menu item was clicked");
+            crate::services::window::main_bounds::save(app);
             app.cleanup_before_exit();
             std::process::exit(0);
         }
@@ -89,7 +90,7 @@ pub fn tray_handler(tray: &TrayIcon, event: TrayIconEvent) {
                         if window.is_minimized().expect("get window minimized failed") {
                             let _ = window.unminimize();
                         }
-                        let _ = window.show();
+                        let _ = crate::services::window::main_bounds::show(&window);
                         let _ = window.set_focus();
                     }
                 } else {

@@ -48,4 +48,16 @@ describe('environment proxy bindings', () => {
     await removeEnvironmentLocalProxyBinding('missing');
     expect(Object.keys(await getEnvironmentLocalProxyBindings())).toEqual(['y']);
   });
+
+  it('remembers which environments were confirmed to need no local proxy', async () => {
+    const key = 'environment.local_proxy_bindings';
+    const lost = { node_name: 'n', updated_at: '2026-11-15T08:00:10.123Z' };
+    data.set(key, { undefined: lost, a: { env_uuid: 'a', node_name: 'n', updated_at: '' } });
+    await removeEnvironmentLocalProxyBinding('a');
+    await removeEnvironmentLocalProxyBinding('b');
+    await removeEnvironmentLocalProxyBinding('b');
+    expect(data.get(key)).toEqual({ undefined: { ...lost, dismissed: ['a', 'b'] } });
+    await setEnvironmentLocalProxyBinding('c', 'n');
+    expect(data.get(key)).toHaveProperty('undefined.dismissed', ['a', 'b']);
+  });
 });

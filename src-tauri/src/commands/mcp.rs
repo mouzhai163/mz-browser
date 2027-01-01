@@ -4,7 +4,7 @@ use tauri::Manager;
 use crate::{
     app::context::AppContext,
     mcp::config::{
-        McpRuntimeSnapshot, UpdateMcpConfigRequest, load_config, new_access_token, save_config,
+        McpRuntimeSnapshot, UpdateMcpConfigRequest, load_config, rotate_access_token,
         snapshot_from_config, update_config,
     },
 };
@@ -66,8 +66,6 @@ pub fn mcp_rpa_respond(id: String, data: Option<serde_json::Value>, error: Optio
 
 #[tauri::command]
 pub async fn rotate_mcp_access_token(app: AppHandle) -> Result<(), String> {
-    let mut config = load_config(&app)?;
     AppContext::get().mcp_manager.stop().await;
-    config.access_token = new_access_token();
-    save_config(&app, &config)
+    rotate_access_token(&app)
 }

@@ -80,13 +80,15 @@ read_tool!(
 
 impl AsyncTool<McpServer> for ListAuthorized {
     async fn invoke(service: &McpServer, _: Self::Parameter) -> Result<ReadOutput, McpToolError> {
-        service.require_session().await?;
-        let mut items = vec![];
-        for id in &service.config().access.allowed_environment_uuids {
-            service.require_environment(id).await?;
-            let detail = service.bridge().get_environment(id).await?;
-            items.push(serde_json::json!({"uuid": id, "name": detail.environment.name, "status": detail.environment.status}));
-        }
+        let access = service.require_session().await?;
+        let ids: Vec<String> = access.authorized_environments().cloned().collect();
+        // environments deleted since they were authorized are left out instead of failing the list
+        let found = service.bridge().batch_get_environments(ids.clone()).await?;
+        let items: Vec<_> = ids
+            .iter()
+            .filter_map(|id| found.get(id).map(|detail| (id, &detail.environment)))
+            .map(|(id, environment)| serde_json::json!({"uuid": id, "name": environment.name, "status": environment.status}))
+            .collect();
         service.require_session().await?;
         Ok(ReadOutput {
             data: serde_json::json!({"items": items}),

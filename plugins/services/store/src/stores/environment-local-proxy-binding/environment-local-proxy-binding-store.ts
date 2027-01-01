@@ -7,7 +7,15 @@ export interface EnvironmentLocalProxyBinding {
   env_uuid: string;
   node_name: string;
   updated_at: string;
+  /** 只出现在旧版本写坏的那条记录里，见 LOST_KEY */
+  dismissed?: string[];
 }
+
+/**
+ * 0.0.3 之前创建环境时，本地代理绑定错存在这个键下。后端靠它认出丢了绑定的环境并阻止直连；
+ * 用户重新确认过不用本地代理的环境记进 dismissed，就不再拦。
+ */
+const LOST_KEY = 'undefined';
 
 export type EnvironmentLocalProxyBindingMap = Record<string, EnvironmentLocalProxyBinding>;
 
@@ -78,7 +86,17 @@ export async function setEnvironmentLocalProxyBinding(
 }
 
 export async function removeEnvironmentLocalProxyBinding(envUuid: string): Promise<void> {
-  await updateMap<EnvironmentLocalProxyBinding>(LOCAL_KEY, (current) => without(current, envUuid));
+  await updateMap<EnvironmentLocalProxyBinding>(LOCAL_KEY, (current) => {
+    const next = without(current, envUuid);
+    const lost = current[LOST_KEY];
+    if (!lost || lost.dismissed?.includes(envUuid)) {
+      return next;
+    }
+    return {
+      ...(next ?? current),
+      [LOST_KEY]: { ...lost, dismissed: [...(lost.dismissed ?? []), envUuid] },
+    };
+  });
 }
 
 export async function getEnvironmentFrontProxies(): Promise<EnvironmentFrontProxyBindingMap> {

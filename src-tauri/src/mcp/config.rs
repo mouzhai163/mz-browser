@@ -13,6 +13,10 @@ pub struct McpConfig {
     pub access_token: String,
     #[serde(default)]
     pub allowed_environment_uuids: Vec<String>,
+    /// Environments created through this API. Authorized automatically (the user never sees them
+    /// before they exist) and not counted in the 50 above; the user can revoke them in the app.
+    #[serde(default)]
+    pub created_environment_uuids: Vec<String>,
     /// Read tabs and page outlines of authorized environments (read-only).
     #[serde(default)]
     pub page_tools_enabled: bool,
@@ -38,6 +42,7 @@ impl Default for McpConfig {
             enabled: false,
             access_token: new_access_token(),
             allowed_environment_uuids: vec![],
+            created_environment_uuids: vec![],
             page_tools_enabled: false,
             manage_tools_enabled: false,
             act_tools_enabled: false,
@@ -49,7 +54,24 @@ impl Default for McpConfig {
 
 impl McpConfig {
     pub fn authorizes_environment(&self, id: &str) -> bool {
-        self.enabled && self.allowed_environment_uuids.iter().any(|allowed| allowed == id)
+        self.enabled && self.authorized_environments().any(|allowed| allowed == id)
+    }
+
+    /// Environments the user ticked, then the ones created through the API.
+    pub fn authorized_environments(&self) -> impl Iterator<Item = &String> {
+        self.allowed_environment_uuids.iter().chain(
+            self.created_environment_uuids
+                .iter()
+                .filter(|id| !self.allowed_environment_uuids.contains(id)),
+        )
+    }
+
+    /// Same settings, ignoring environments created through the API: creating one must not make
+    /// the running server refuse everything until it is restarted.
+    pub fn same_policy(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        other.created_environment_uuids.clone_from(&self.created_environment_uuids);
+        *self == other
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -97,6 +119,9 @@ impl McpConfig {
 pub struct UpdateMcpConfigRequest {
     pub enabled: Option<bool>,
     pub allowed_environment_uuids: Option<Vec<String>>,
+    /// Environments created through the API that the user no longer wants to authorize.
+    /// Only removals are sent, so one created while the settings page is open is not lost.
+    pub revoked_created_environment_uuids: Option<Vec<String>>,
     pub page_tools_enabled: Option<bool>,
     pub manage_tools_enabled: Option<bool>,
     pub act_tools_enabled: Option<bool>,
@@ -113,6 +138,7 @@ pub struct McpRuntimeSnapshot {
     pub health_url: String,
     pub authentication_required: bool,
     pub allowed_environment_uuids: Vec<String>,
+    pub created_environment_uuids: Vec<String>,
     pub page_tools_enabled: bool,
     pub manage_tools_enabled: bool,
     pub act_tools_enabled: bool,
@@ -177,11 +203,53 @@ pub fn save_config(app: &AppHandle, config: &McpConfig) -> Result<(), String> {
     set_store_key(app, keys::MCP, value)
 }
 
+/// Every read-change-write goes through here, otherwise the settings page and a running API call
+/// could overwrite each other.
+fn change_config(
+    app: &AppHandle,
+    change: impl FnOnce(&mut McpConfig),
+) -> Result<McpConfig, String> {
+    static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut config = load_config(app)?;
+    let before = config.clone();
+    change(&mut config);
+    if config != before {
+        save_config(app, &config)?;
+    }
+    Ok(config)
+}
+
+/// Authorize environments that were just created through the API.
+pub fn add_created_environments(app: &AppHandle, ids: &[String]) -> Result<(), String> {
+    change_config(app, |config| {
+        for id in ids {
+            if !config.created_environment_uuids.contains(id) {
+                config.created_environment_uuids.push(id.clone());
+            }
+        }
+    })
+    .map(|_| ())
+}
+
+/// Forget environments that were deleted through the API, so the list does not grow forever.
+pub fn remove_created_environments(app: &AppHandle, ids: &[String]) -> Result<(), String> {
+    change_config(app, |config| config.created_environment_uuids.retain(|id| !ids.contains(id)))
+        .map(|_| ())
+}
+
+pub fn rotate_access_token(app: &AppHandle) -> Result<(), String> {
+    change_config(app, |config| config.access_token = new_access_token()).map(|_| ())
+}
+
 pub fn update_config(
     app: &AppHandle,
     request: UpdateMcpConfigRequest,
 ) -> Result<McpConfig, String> {
-    let mut config = load_config(app)?;
+    change_config(app, |config| apply_update(config, request))
+}
+
+fn apply_update(config: &mut McpConfig, request: UpdateMcpConfigRequest) {
 
     if let Some(enabled) = request.enabled {
         config.enabled = enabled;
@@ -191,6 +259,9 @@ pub fn update_config(
             ids.into_iter().map(|id| id.trim().to_string()).collect();
         config.allowed_environment_uuids.sort();
         config.allowed_environment_uuids.dedup();
+    }
+    if let Some(ids) = request.revoked_created_environment_uuids {
+        config.created_environment_uuids.retain(|id| !ids.contains(id));
     }
     if let Some(enabled) = request.page_tools_enabled {
         config.page_tools_enabled = enabled;
@@ -215,9 +286,6 @@ pub fn update_config(
     if let Some(auto_start) = request.auto_start {
         config.auto_start = auto_start;
     }
-
-    save_config(app, &config)?;
-    Ok(config)
 }
 
 pub fn snapshot_from_config(config: McpConfig, status: McpManagerStatus) -> McpRuntimeSnapshot {
@@ -231,6 +299,7 @@ pub fn snapshot_from_config(config: McpConfig, status: McpManagerStatus) -> McpR
         health_url,
         authentication_required: true,
         allowed_environment_uuids: config.allowed_environment_uuids,
+        created_environment_uuids: config.created_environment_uuids,
         page_tools_enabled: config.page_tools_enabled,
         manage_tools_enabled: config.manage_tools_enabled,
         act_tools_enabled: config.act_tools_enabled,
@@ -310,6 +379,41 @@ mod tests {
         let mut revoked = config.clone();
         revoked.allowed_environment_uuids.clear();
         assert!(!revoked.authorizes_environment(id));
-        assert!(revoked != config);
+        assert!(!revoked.same_policy(&config));
+    }
+
+    #[test]
+    fn environments_created_through_the_api_are_authorized_until_revoked() {
+        let id = "11111111-1111-4111-8111-111111111111".to_string();
+        let running = McpConfig { enabled: true, ..McpConfig::default() };
+        let mut current = running.clone();
+        current.created_environment_uuids.push(id.clone());
+        assert!(current.authorizes_environment(&id));
+        assert!(!current.authorizes_environment("22222222-2222-4222-8222-222222222222"));
+        // the running server keeps working, it does not ask for a restart
+        assert!(current.same_policy(&running));
+        // ticked by the user as well: listed once
+        current.allowed_environment_uuids.push(id.clone());
+        assert_eq!(current.authorized_environments().count(), 1);
+
+        // saving the page without revoking keeps it; revoking removes it
+        apply_update(&mut current, UpdateMcpConfigRequest {
+            allowed_environment_uuids: Some(vec![]),
+            ..Default::default()
+        });
+        assert!(current.authorizes_environment(&id));
+        apply_update(&mut current, UpdateMcpConfigRequest {
+            revoked_created_environment_uuids: Some(vec![id.clone()]),
+            ..Default::default()
+        });
+        assert!(!current.authorizes_environment(&id));
+    }
+
+    #[test]
+    fn created_environments_do_not_use_up_the_fifty_places() {
+        let mut config = McpConfig::default();
+        config.created_environment_uuids =
+            (0..80).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        config.validate().unwrap();
     }
 }

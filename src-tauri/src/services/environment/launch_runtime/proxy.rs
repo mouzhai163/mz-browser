@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
-use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
@@ -59,14 +58,53 @@ pub struct ResolvedProxy {
     pub first_hop: Option<FirstHop>,
 }
 
+/// 只取这个环境自己的那条记录：别的记录坏了不影响它，它自己的坏了必须报错
+fn own_entry<T: DeserializeOwned>(
+    env_uuid: &str,
+    bindings: Option<Value>,
+    damaged: &str,
+) -> Result<Option<T>, String> {
+    let entry = match bindings {
+        Some(Value::Object(mut entries)) => entries.remove(env_uuid),
+        Some(_) => return Err(damaged.to_string()),
+        None => None,
+    };
+    entry.map(|entry| serde_json::from_value(entry).map_err(|_| damaged.to_string())).transpose()
+}
+
+/// 0.0.3 之前创建环境时，本地代理绑定错存在 "undefined" 这个键下，环境自己没有记录
+const LOST_BINDING_KEY: &str = "undefined";
+
+#[derive(Debug, Deserialize)]
+pub(super) struct LostBinding {
+    pub node_name: String,
+    /// 绑定是在环境创建完之后马上写的
+    updated_at: DateTime<Utc>,
+    /// 用户已经重新确认过不用本地代理的环境（前端清除绑定时写入）
+    #[serde(default)]
+    dismissed: Vec<String>,
+}
+
+pub(super) fn lost_binding(bindings: Option<&Value>) -> Option<LostBinding> {
+    serde_json::from_value(bindings?.get(LOST_BINDING_KEY)?.clone()).ok()
+}
+
+impl LostBinding {
+    /// 这个环境是不是丢了绑定的那一批。丢了就不能直连，否则会暴露真实 IP
+    pub(super) fn may_belong_to(&self, env_uuid: &str, created_at: DateTime<Utc>) -> bool {
+        let delay = self.updated_at - created_at;
+        !self.dismissed.iter().any(|id| id == env_uuid)
+            && delay >= Duration::seconds(-5)
+            && delay <= Duration::minutes(2)
+    }
+}
+
 /// 环境绑定的本地节点名（没有绑定返回 None，数据坏了报错，不能当成没绑定）
 pub(super) fn local_binding(env_uuid: &str, bindings: Option<Value>) -> Result<Option<String>, String> {
-    let mut bindings: HashMap<String, LocalBinding> = match bindings {
-        Some(value) => serde_json::from_value(value)
-            .map_err(|_| "本地代理绑定数据损坏，已阻止启动；请重新选择代理".to_string())?,
-        None => return Ok(None),
+    let damaged = "本地代理绑定数据损坏，已阻止启动；请重新选择代理";
+    let Some(binding) = own_entry::<LocalBinding>(env_uuid, bindings, damaged)? else {
+        return Ok(None);
     };
-    let Some(binding) = bindings.remove(env_uuid) else { return Ok(None) };
     if binding.env_uuid != env_uuid || binding.node_name.trim().is_empty() {
         return Err("本地代理绑定无效，已阻止启动".to_string());
     }
@@ -75,12 +113,10 @@ pub(super) fn local_binding(env_uuid: &str, bindings: Option<Value>) -> Result<O
 
 /// 环境选的前置节点（没有选返回 None，数据坏了报错）
 pub(super) fn front_binding(env_uuid: &str, bindings: Option<Value>) -> Result<Option<FrontSelection>, String> {
-    let mut bindings: HashMap<String, FrontBinding> = match bindings {
-        Some(value) => serde_json::from_value(value)
-            .map_err(|_| "前置节点数据损坏，已阻止启动；请重新选择代理".to_string())?,
-        None => return Ok(None),
+    let damaged = "前置节点数据损坏，已阻止启动；请重新选择代理";
+    let Some(binding) = own_entry::<FrontBinding>(env_uuid, bindings, damaged)? else {
+        return Ok(None);
     };
-    let Some(binding) = bindings.remove(env_uuid) else { return Ok(None) };
     if binding.env_uuid != env_uuid || binding.selection.key.trim().is_empty() {
         return Err("前置节点数据无效，已阻止启动；请重新选择代理".to_string());
     }
@@ -285,6 +321,43 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// 0.0.3 之前写坏的那种记录：键是 "undefined"，没有 env_uuid
+    fn with_lost_binding(mut bindings: Value) -> Value {
+        bindings["undefined"] =
+            json!({"node_name": "test-node", "updated_at": "2026-11-15T08:00:10.123Z"});
+        bindings
+    }
+
+    #[test]
+    fn a_damaged_record_of_another_environment_does_not_block_this_one() {
+        let bindings = with_lost_binding(binding());
+        assert_eq!(local_binding("env-1", Some(bindings.clone())).unwrap().unwrap(), "test-node");
+        assert!(local_binding("env-2", Some(bindings)).unwrap().is_none());
+        // 自己的记录坏了仍然阻止
+        assert!(local_binding("env-1", Some(json!({"env-1": {"node_name": "x"}}))).is_err());
+        assert!(front_binding("env-1", Some(json!({"env-1": {"source": "local"}}))).is_err());
+    }
+
+    #[test]
+    fn environments_that_lost_their_binding_are_recognized_by_creation_time() {
+        let at = |text: &str| text.parse::<DateTime<Utc>>().unwrap();
+        let mut bindings = with_lost_binding(json!({}));
+        let lost = lost_binding(Some(&bindings)).unwrap();
+        assert_eq!(lost.node_name, "test-node");
+        assert!(lost.may_belong_to("env-1", at("2026-11-15T08:00:10Z")));
+        assert!(lost.may_belong_to("env-1", at("2026-11-15T07:59:00Z")));
+        assert!(!lost.may_belong_to("env-1", at("2026-11-15T07:50:00Z")));
+        assert!(!lost.may_belong_to("env-1", at("2026-11-15T08:05:00Z")));
+        // 用户重新确认过的不再拦
+        bindings["undefined"]["dismissed"] = json!(["env-1"]);
+        let lost = lost_binding(Some(&bindings)).unwrap();
+        assert!(!lost.may_belong_to("env-1", at("2026-11-15T08:00:10Z")));
+        assert!(lost.may_belong_to("env-2", at("2026-11-15T08:00:10Z")));
+
+        assert!(lost_binding(Some(&binding())).is_none());
+        assert!(lost_binding(None).is_none());
     }
 
     #[test]

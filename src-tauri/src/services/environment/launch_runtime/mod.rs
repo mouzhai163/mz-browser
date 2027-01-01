@@ -304,15 +304,41 @@ async fn resolve_from_store(
     remote_proxy: Option<EnvironmentProxyLike>,
 ) -> std::result::Result<Option<ResolvedProxy>, String> {
     let read = |key| tauri_store::get_store_key_checked(app, key);
-    if let Some(node) = proxy::local_binding(env_uuid, read(ENVIRONMENT_LOCAL_PROXY_BINDINGS_STORE_KEY)?)? {
+    let local_bindings = read(ENVIRONMENT_LOCAL_PROXY_BINDINGS_STORE_KEY)?;
+    let lost = proxy::lost_binding(local_bindings.as_ref());
+    if let Some(node) = proxy::local_binding(env_uuid, local_bindings)? {
         return proxy::local_node(&node, read(MIHOMO_LOCAL_PROXIES_STORE_KEY)?).map(Some);
     }
     let front = proxy::front_binding(env_uuid, read(ENVIRONMENT_FRONT_PROXY_BINDINGS_STORE_KEY)?)?;
     let exit = remote_proxy.map(proxy::remote_proxy).transpose()?;
     match front {
         Some(front) => proxy::chain(resolve_front(app, &front).await?, exit).map(Some),
-        None => Ok(exit.map(|config| ResolvedProxy { config, first_hop: None })),
+        None => {
+            if let (None, Some(lost)) = (&exit, lost) {
+                refuse_lost_binding(app, env_uuid, &lost).await?;
+            }
+            Ok(exit.map(|config| ResolvedProxy { config, first_hop: None }))
+        }
     }
+}
+
+/// 环境马上要直连：先确认它不是 0.0.3 之前丢了本地代理绑定的那一个
+async fn refuse_lost_binding(
+    app: &AppHandle,
+    env_uuid: &str,
+    lost: &proxy::LostBinding,
+) -> std::result::Result<(), String> {
+    let uuid = uuid::Uuid::parse_str(env_uuid).map_err(|_| "环境 UUID 无效".to_string())?;
+    let context = app.state::<business::svc_ctx::SvcCtx>();
+    let environment =
+        business::services::environments::get_environment_service(&context, uuid).await?;
+    if lost.may_belong_to(env_uuid, environment.created_at) {
+        return Err(format!(
+            "旧版本没有存上这个环境创建时选的本地代理（可能是“{}”），已阻止启动，避免暴露真实 IP；请重新选择代理。确实不用代理的话，打开“编辑环境”保存一次即可",
+            lost.node_name
+        ));
+    }
+    Ok(())
 }
 
 async fn resolve_front(

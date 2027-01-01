@@ -32,7 +32,7 @@ pub fn register_plugins(app_handle: &AppHandle) {
                     return;
                 }
 
-                let _ = main_window.show();
+                let _ = crate::services::window::main_bounds::show(&main_window);
                 let _ = main_window.set_focus();
             }
         }))

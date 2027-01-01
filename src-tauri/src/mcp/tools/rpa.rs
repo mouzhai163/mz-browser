@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::agent::ReadOutput;
-use crate::mcp::{error::McpToolError, rpa_bridge, server::McpServer};
+use crate::mcp::{config::McpConfig, error::McpToolError, rpa_bridge, server::McpServer};
 
 const STEP_REFERENCE: &str = r#"Steps are an ordered tree: {"type","name"?,"enabled"?,"config":{...}}; condition has "then"/"else" arrays, loop has "body". Text fields accept {{variable}}; inside a loop {{loop.index}} and {{loop.total}}.
 Target element keys: selector, selectorBy (css|xpath|text|role|label|placeholder|testid, default css), timeout (ms).
@@ -237,12 +237,12 @@ fn hide_sensitive_summary(run: &mut Value) {
     run["result_summary"] = summary.map_or(Value::Null, Value::String);
 }
 
-fn guard_run(service: &McpServer, run: &mut Value) {
-    if !can_read_pages(service, run["environment_uuid"].as_str()) {
+fn guard_run(access: &McpConfig, run: &mut Value) {
+    if !can_read_pages(access, run["environment_uuid"].as_str()) {
         run["logs"] = Value::Null;
         run["result_summary"] = Value::Null;
         run["content_hidden"] = json!(true);
-    } else if !service.config().access.full_page_access_enabled {
+    } else if !access.full_page_access_enabled {
         hide_sensitive_entries(&mut run["logs"]);
         hide_sensitive_summary(run);
     }
@@ -416,8 +416,7 @@ pub fn routes() -> Vec<ToolRoute<McpServer>> {
 }
 
 /// Page data is only released for environments the user authorized for page reading.
-fn can_read_pages(service: &McpServer, env_uuid: Option<&str>) -> bool {
-    let access = &service.config().access;
+fn can_read_pages(access: &McpConfig, env_uuid: Option<&str>) -> bool {
     access.page_tools_enabled && env_uuid.is_some_and(|id| access.authorizes_environment(id))
 }
 
@@ -574,12 +573,12 @@ impl AsyncTool<McpServer> for StopTask {
 
 impl AsyncTool<McpServer> for GetExecution {
     async fn invoke(service: &McpServer, input: TaskInput) -> Result<ReadOutput, McpToolError> {
-        service.require_manage().await?;
+        let access = service.require_manage().await?;
         let mut execution = rpa_bridge::call("execution", json!({ "taskUuid": input.task_uuid })).await?;
         for env in execution["environments"].as_array_mut().into_iter().flatten() {
-            if !can_read_pages(service, env["envUuid"].as_str()) {
+            if !can_read_pages(&access, env["envUuid"].as_str()) {
                 env["log"] = json!([]);
-            } else if !service.config().access.full_page_access_enabled {
+            } else if !access.full_page_access_enabled {
                 hide_sensitive_entries(&mut env["log"]);
             }
         }
@@ -589,7 +588,7 @@ impl AsyncTool<McpServer> for GetExecution {
 
 impl AsyncTool<McpServer> for ListRuns {
     async fn invoke(service: &McpServer, input: ListRunsInput) -> Result<ReadOutput, McpToolError> {
-        service.require_manage().await?;
+        let access = service.require_manage().await?;
         let mut runs = service
             .bridge()
             .dispatch_value(
@@ -603,7 +602,7 @@ impl AsyncTool<McpServer> for ListRuns {
             )
             .await?;
         for run in runs["items"].as_array_mut().into_iter().flatten() {
-            guard_run(service, run);
+            guard_run(&access, run);
         }
         ok(runs)
     }
@@ -611,12 +610,12 @@ impl AsyncTool<McpServer> for ListRuns {
 
 impl AsyncTool<McpServer> for GetRun {
     async fn invoke(service: &McpServer, input: RunInput) -> Result<ReadOutput, McpToolError> {
-        service.require_manage().await?;
+        let access = service.require_manage().await?;
         let mut run = service
             .bridge()
             .dispatch_value("rpa/runs/detail", json!({ "uuid": input.run_uuid }))
             .await?;
-        guard_run(service, &mut run);
+        guard_run(&access, &mut run);
         ok(run)
     }
 }

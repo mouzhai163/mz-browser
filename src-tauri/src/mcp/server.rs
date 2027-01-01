@@ -6,7 +6,11 @@ use anyhow::{Context, Result};
 use axum::{Router, extract::State, middleware, response::IntoResponse, routing::get};
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
-use crate::mcp::{bridge::LocalApiBridge, config::McpServerRuntimeConfig, security};
+use crate::mcp::{
+    bridge::LocalApiBridge,
+    config::{McpConfig, McpServerRuntimeConfig},
+    security,
+};
 
 #[derive(Clone)]
 pub struct McpServer {
@@ -30,29 +34,31 @@ impl McpServer {
         &self.config
     }
 
-    pub async fn require_session(&self) -> Result<(), super::error::McpToolError> {
+    /// Returns the current settings: environments created through the API are added while the
+    /// server is running, so `self.config` does not know them.
+    pub async fn require_session(&self) -> Result<McpConfig, super::error::McpToolError> {
         let app = crate::app::handle::get_app_handle()
             .map_err(|_| super::error::McpToolError::invalid_params("Application is not ready"))?;
         let current = super::config::load_config(&app).map_err(|_| {
             super::error::McpToolError::internal("Cannot validate current HTTP API policy")
         })?;
-        if !current.enabled || current != self.config.access {
+        if !current.enabled || !current.same_policy(&self.config.access) {
             return Err(super::error::McpToolError::forbidden(
                 "HTTP API policy changed; restart the HTTP API",
             ));
         }
-        Ok(())
+        Ok(current)
     }
 
     /// Guard for the management tier (environments, groups, proxies, tags, kernels).
-    pub async fn require_manage(&self) -> Result<(), super::error::McpToolError> {
-        self.require_session().await?;
+    pub async fn require_manage(&self) -> Result<McpConfig, super::error::McpToolError> {
+        let current = self.require_session().await?;
         if !self.config.access.manage_tools_enabled {
             return Err(super::error::McpToolError::forbidden(
                 "Management tools are disabled",
             ));
         }
-        Ok(())
+        Ok(current)
     }
 
     /// Guard for the page-action tier; also needs page reading.
@@ -82,14 +88,33 @@ impl McpServer {
         &self,
         env_uuid: &str,
     ) -> Result<(), super::error::McpToolError> {
-        self.require_session().await?;
-        if !self.config.access.authorizes_environment(env_uuid) {
+        if !self.require_session().await?.authorizes_environment(env_uuid) {
             return Err(super::error::McpToolError::forbidden(
                 "Environment is not authorized for the HTTP API",
             ));
         }
         self.bridge.get_environment(env_uuid).await?;
         Ok(())
+    }
+
+    /// Environments created through the API can be used through it right away. Whoever may create
+    /// environments still needs the page tiers to read or control their pages.
+    pub fn authorize_created(&self, env_uuids: &[String]) {
+        update_created(|app| super::config::add_created_environments(app, env_uuids));
+    }
+
+    pub fn forget_created(&self, env_uuids: &[String]) {
+        update_created(|app| super::config::remove_created_environments(app, env_uuids));
+    }
+}
+
+/// The environment itself is already created or deleted, so a failure here is only logged.
+fn update_created(change: impl FnOnce(&tauri::AppHandle) -> Result<(), String>) {
+    let result = crate::app::handle::get_app_handle()
+        .map_err(|error| error.to_string())
+        .and_then(|app| change(&app));
+    if let Err(error) = result {
+        log::warn!("cannot update the environments authorized for the HTTP API: {error}");
     }
 }
 
@@ -111,14 +136,21 @@ impl McpServerHandle {
     }
 }
 
+/// Bound through std on purpose: sockets created by tokio are inherited by child processes on
+/// Windows, so a running browser would keep the port and the API could not be restarted.
+fn bind(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let listener = std::net::TcpListener::bind(addr)?;
+    listener.set_nonblocking(true)?;
+    TcpListener::from_std(listener)
+}
+
 pub async fn spawn_mcp_server(config: McpServerRuntimeConfig) -> Result<McpServerHandle> {
     config.access.validate().map_err(anyhow::Error::msg)?;
     let addr = SocketAddr::from(([127, 0, 0, 1], config.port));
     // Bind before returning a handle; another process's /health is not proof
     // that this server started successfully.
-    let listener = TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("failed to bind http api on {addr}"))?;
+    let listener =
+        bind(addr).with_context(|| format!("failed to bind http api on {addr}"))?;
     let endpoint = config.endpoint();
     let app = build_app(Arc::new(config));
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -174,6 +206,23 @@ mod tests {
             access,
             read_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_program_started_meanwhile_does_not_keep_the_port() {
+        let listener = bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        drop(listener);
+        let again = bind(addr);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        again.unwrap();
     }
 
     #[tokio::test]
