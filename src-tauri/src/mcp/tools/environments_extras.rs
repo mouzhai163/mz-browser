@@ -338,7 +338,7 @@ environment_uuid_tool!(
     CreateEnvironmentInput,
     EnvironmentMutationOutput,
     "mz_create_environment",
-    "Create a MZ指纹浏览器 environment.",
+    "Create a MZ指纹浏览器 environment. It is authorized for the HTTP API automatically.",
     |service, param| {
         if param.name.trim().is_empty() {
             return Err(McpToolError::invalid_params("name is required"));
@@ -360,9 +360,12 @@ environment_uuid_tool!(
             }))
             .await?;
 
+        let uuid = extract_uuid(&data);
+        service.authorize_created(uuid.as_slice());
+
         Ok(EnvironmentMutationOutput {
             success: true,
-            uuid: extract_uuid(&data),
+            uuid,
             uuids: None,
             id: extract_id(&data),
             data: Some(data),
@@ -410,6 +413,7 @@ environment_uuid_tool!(
     |service, param| {
         let env_uuid = require_env_uuid(&param.env_uuid)?;
         service.bridge().delete_environment(&env_uuid).await?;
+        service.forget_created(std::slice::from_ref(&env_uuid));
 
         Ok(success_uuid_output(env_uuid))
     }
@@ -424,6 +428,7 @@ environment_uuid_tool!(
     |service, param| {
         let env_uuids = require_env_uuids(param.env_uuids)?;
         service.bridge().batch_delete_environments(env_uuids.clone()).await?;
+        service.forget_created(&env_uuids);
 
         Ok(success_uuids_output(env_uuids))
     }

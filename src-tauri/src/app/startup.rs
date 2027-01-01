@@ -41,7 +41,7 @@ fn keep_main_window_hidden(app: &AppHandle) -> bool {
 /// 无条件显示主窗口（打开链接失败时用，让用户看到错误提示）。
 pub fn show_main_window_now(app: &AppHandle) {
     if let Some(main_window) = app.get_webview_window("main") {
-        let _ = main_window.show();
+        let _ = crate::services::window::main_bounds::show(&main_window);
         let _ = main_window.unminimize();
         let _ = main_window.set_focus();
     }
@@ -81,7 +81,7 @@ fn try_complete_startup(app: &AppHandle) -> Result<(), ()> {
         if keep_main_window_hidden(app) {
             log::info!("Start minimized or shortcut launch; keeping the ready main window hidden");
         } else {
-            let _ = main_window.show();
+            let _ = crate::services::window::main_bounds::show(&main_window);
             let _ = main_window.set_focus();
             log::info!("Main window shown after both startup gates became ready");
         }
@@ -133,7 +133,7 @@ impl StartupService {
             if keep_main_window_hidden(&app) {
                 log::info!("Start minimized or shortcut launch; skipping main window display");
             } else {
-                let _ = main_window.show();
+                let _ = crate::services::window::main_bounds::show(&main_window);
                 let _ = main_window.set_focus();
                 log::info!("Main window shown");
             }

@@ -80,7 +80,9 @@ export function McpAccessSettings({ config, onUpdate, onRefresh }: Props) {
   const [fullOn, setFullOn] = useState(config.fullPageAccessEnabled);
   const [choices, setChoices] = useState<EnvironmentChoice[] | null>(null);
   const [choicesError, setChoicesError] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set(config.allowedEnvironmentUuids));
+  const [selected, setSelected] = useState<Set<string>>(
+    new Set([...config.allowedEnvironmentUuids, ...config.createdEnvironmentUuids])
+  );
   const [filter, setFilter] = useState('');
 
   useEffect(() => {
@@ -93,6 +95,8 @@ export function McpAccessSettings({ config, onUpdate, onRefresh }: Props) {
     };
   }, []);
 
+  const allowed = new Set(config.allowedEnvironmentUuids);
+  const created = new Set(config.createdEnvironmentUuids);
   const known = new Set((choices ?? []).map((choice) => choice.uuid));
   // authorized ids whose environment no longer exists stay visible so they can be removed
   const missing = choices ? [...selected].filter((id) => !known.has(id)) : [];
@@ -135,7 +139,9 @@ export function McpAccessSettings({ config, onUpdate, onRefresh }: Props) {
     void run(async () => {
       setToken(null);
       await onUpdate({
-        allowedEnvironmentUuids: [...selected],
+        // 接口创建的环境单独记录，不占勾选的名额；取消勾选的才撤销
+        allowedEnvironmentUuids: [...selected].filter((id) => !created.has(id) || allowed.has(id)),
+        revokedCreatedEnvironmentUuids: config.createdEnvironmentUuids.filter((id) => !selected.has(id)),
         pageToolsEnabled: pagesOn,
         actToolsEnabled: pagesOn && actOn,
         fullPageAccessEnabled: pagesOn && actOn && fullOn,
@@ -377,7 +383,10 @@ export function McpAccessSettings({ config, onUpdate, onRefresh }: Props) {
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[13px] font-medium text-foreground">{choice.name}</span>
-                          <span className="block text-xs text-muted-foreground">{choice.status}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {choice.status}
+                            {created.has(choice.uuid) ? ` · ${t('mcp.environmentsCreatedByApi')}` : ''}
+                          </span>
                         </span>
                       </label>
                     </li>

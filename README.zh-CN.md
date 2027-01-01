@@ -7,7 +7,7 @@
     <img alt="Desktop Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-f59e0b?style=flat-square&labelColor=0f172a" />
     <img alt="UI React 19" src="https://img.shields.io/badge/ui-React%2019-60a5fa?style=flat-square&labelColor=0f172a" />
     <img alt="Runtime Rust 2024" src="https://img.shields.io/badge/runtime-Rust%202024-f97316?style=flat-square&labelColor=0f172a" />
-    <img alt="Kernels" src="https://img.shields.io/badge/kernels-Chromium%20155--157%20%7C%20Firefox%20158-34d399?style=flat-square&labelColor=0f172a" />
+    <img alt="Kernels" src="https://img.shields.io/badge/kernels-Chromium%20155--159%20%7C%20Firefox%20158-34d399?style=flat-square&labelColor=0f172a" />
   </p>
   <p>
     <a href="./README.md">English</a> | <strong>简体中文</strong>
@@ -45,7 +45,7 @@ MZ指纹浏览器是一款运行在你自己电脑上的桌面软件，用来创
 
 | 内核 | 版本 | 平台 |
 | --- | --- | --- |
-| Chromium（定制） | 155、156、157 | Windows x64 |
+| Chromium（定制） | 155、156、157、158、159 | Windows x64 |
 | Firefox（基于 Camoufox） | 158 | Windows x64 |
 
 内核按需从 [browser-kernel](https://github.com/mouzhai163/browser-kernel) 的 Releases 下载并校验。有新版本时在“设置 → 浏览器与自动化 → 浏览器内核”提示，手动更新。
@@ -107,7 +107,7 @@ MZ指纹浏览器是一款运行在你自己电脑上的桌面软件，用来创
 **开启步骤**
 
 1. 打开「API & AI」页面，开启 HTTP 接口。默认端口 `37110`，只监听 `127.0.0.1`。
-2. 按需要开启权限档位（见下面的接口表），并在授权环境里勾选允许操作的环境。
+2. 按需要开启权限档位（见下面的接口表），并在授权环境里勾选允许操作的环境。通过接口新建的环境会自动授权（可以在页面里取消勾选），通过接口删除后授权随之取消。
 3. （可选）勾选「启动软件时自动开启 HTTP 接口」，之后每次打开软件，HTTP 接口都会自动可用。
 4. 复制访问令牌。令牌可以在页面里轮换，轮换后旧令牌立即失效。
 
@@ -275,7 +275,7 @@ pnpm rust:check
 
 MZ指纹浏览器基于 Simprint 团队的 [Simprint](https://github.com/Simprint/simprint) 二次开发并独立维护，内核补丁同样来自 [simprint-browser-kernel](https://github.com/Simprint/simprint-browser-kernel)。感谢原项目开源。
 
-在原项目之上的主要改动：Chromium 155–157 内核和指纹加固、Firefox 内核、WebRTC 经 SOCKS5 转发、默认浏览器、移除用户/团队/工作区/登录/环境配额、重做 RPA 任务流、HTTP 接口（分档权限、页面操作和 RPA 工具）、改名和新图标。
+在原项目之上的主要改动：Chromium 155–159 内核和指纹加固、Firefox 内核、WebRTC 经 SOCKS5 转发、默认浏览器、移除用户/团队/工作区/登录/环境配额、重做 RPA 任务流、HTTP 接口（分档权限、页面操作和 RPA 工具）、改名和新图标。
 
 原项目的名称和商标不属于本项目。
 

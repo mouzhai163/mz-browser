@@ -1,3 +1,5 @@
+pub mod main_bounds;
+
 use crate::core::error::Result;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -246,7 +248,7 @@ impl WindowService {
     /// 显示主窗口
     pub fn show_window(app_handle: &AppHandle) -> Result<()> {
         if let Some(window) = app_handle.get_webview_window("main") {
-            window.show()?;
+            main_bounds::show(&window)?;
             window.set_focus()?;
             Ok(())
         } else {
@@ -269,12 +271,13 @@ impl WindowService {
         #[cfg(not(feature = "production"))]
         let devtools_enabled = true;
 
+        let placement = main_bounds::placement(app_handle);
         let builder =
             WebviewWindowBuilder::new(app_handle, "main", WebviewUrl::App("index.html".into()))
                 .data_directory(Self::get_webview_data_dir()?)
                 .title("MZ指纹浏览器")
-                .inner_size(1438.0, 828.0)
-                .min_inner_size(1038.0, 688.0)
+                .inner_size(main_bounds::DEFAULT_SIZE.0, main_bounds::DEFAULT_SIZE.1)
+                .min_inner_size(placement.min_size.0, placement.min_size.1)
                 .resizable(true)
                 .maximizable(true)
                 .fullscreen(false)
@@ -291,7 +294,8 @@ impl WindowService {
         let builder = builder.additional_browser_args(
             &crate::app::e2e::browser_args().map_err(crate::core::error::Error::from)?,
         );
-        let _window = builder.build()?;
+        let window = builder.build()?;
+        main_bounds::apply(&window, &placement);
 
         log::info!(
             "Main window built in {:.1} ms",

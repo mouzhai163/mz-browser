@@ -75,7 +75,7 @@ const MACOS_CONFIGS: MacOSConfig[] = [
 // ==================== User Agent 生成函数 ====================
 
 /** 没有选中内核时的兜底主版本号；真正启动时会按实际内核再校正一次 */
-const DEFAULT_CHROME_MAJOR = 156;
+const DEFAULT_CHROME_MAJOR = 159;
 
 /**
  * Chrome 现在发出的 UA 系统部分只有三种固定写法（UA 精简策略）：
@@ -88,7 +88,7 @@ const CHROME_PLATFORM_TOKENS: Record<string, string> = {
   Linux: 'X11; Linux x86_64',
 };
 
-/** 从内核版本号（如 "159.0.8147.2"）取主版本，取不到时用兜底值 */
+/** 从内核版本号（如 "159.0.8154.113"）取主版本，取不到时用兜底值 */
 function chromeMajorOf(versionString?: string): number {
   const parsed = versionString ? parseInt(versionString.split('.')[0], 10) : NaN;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_CHROME_MAJOR;

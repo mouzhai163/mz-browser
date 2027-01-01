@@ -187,6 +187,11 @@ const ProxyCenterPage: React.FC = () => {
     setProxyMode(parseProxyMode(location.search));
   }, [location.search]);
 
+  useEffect(
+    () => (proxyMode === 'local' ? useMihomoRuntimeStore.getState().watch() : undefined),
+    [proxyMode]
+  );
+
   useEffect(() => {
     if (proxyMode !== 'local') {
       return;

@@ -565,7 +565,7 @@ impl ToolBase for BatchCreateEnvironmentsTool {
     }
 
     fn description() -> Option<Cow<'static, str>> {
-        Some("Create up to 25 environments at once with default settings. Each environment gets its own random device fingerprint; proxies are assigned in order, one per environment.".into())
+        Some("Create up to 25 environments at once with default settings. Each environment gets its own random device fingerprint; proxies are assigned in order, one per environment. They are authorized for the HTTP API automatically.".into())
     }
 }
 
@@ -589,8 +589,11 @@ impl AsyncTool<McpServer> for BatchCreateEnvironmentsTool {
             }),
         )
         .await?;
-        serde_json::from_value(reply)
-            .map_err(|error| McpToolError::internal(format!("Unexpected reply from the app: {error}")))
+        let output: BatchCreateEnvironmentsOutput = serde_json::from_value(reply)
+            .map_err(|error| McpToolError::internal(format!("Unexpected reply from the app: {error}")))?;
+        let created: Vec<String> = output.items.iter().map(|item| item.uuid.clone()).collect();
+        service.authorize_created(&created);
+        Ok(output)
     }
 }
 

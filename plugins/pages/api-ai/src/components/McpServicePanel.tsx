@@ -35,6 +35,7 @@ export function McpServicePanel({
         <McpAccessSettings
           key={JSON.stringify([
             config.allowedEnvironmentUuids,
+            config.createdEnvironmentUuids,
             config.pageToolsEnabled,
             config.fullPageAccessEnabled,
           ])}

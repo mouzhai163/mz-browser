@@ -263,7 +263,7 @@ interface NavGroupComponentProps {
   proxyActionNode: ReactNode;
   proxyActionButtonClassName?: string;
   proxyActionButtonAnimated?: boolean;
-  onProxyActionClick: () => void;
+  onProxyActionClick?: () => void;
 }
 
 /**
@@ -313,7 +313,7 @@ interface NavListProps {
   proxyActionNode: ReactNode;
   proxyActionButtonClassName?: string;
   proxyActionButtonAnimated?: boolean;
-  onProxyActionClick: () => void;
+  onProxyActionClick?: () => void;
 }
 
 /**
@@ -528,6 +528,7 @@ export const AppSidebar: React.FC = () => {
   const [mihomoDialogOpen, setMihomoDialogOpen] = useState(false);
   const mihomoRunning = useMihomoRuntimeStore((state) => state.running);
   const mihomoAttached = useMihomoRuntimeStore((state) => state.attached);
+  const mihomoUsed = useMihomoRuntimeStore((state) => state.used);
 
   useEffect(() => {
     let cancelled = false;
@@ -628,8 +629,10 @@ export const AppSidebar: React.FC = () => {
               ? 'border-amber-500/30 bg-background/90 text-amber-600 hover:bg-muted hover:text-foreground'
               : 'border-border bg-background/90 text-muted-foreground hover:bg-muted hover:text-foreground'
         }
-        proxyActionButtonAnimated={!collapsed}
-        onProxyActionClick={handleOpenMihomo}
+        // 只有需要用户处理时才动，平时不打扰
+        proxyActionButtonAnimated={!collapsed && mihomoStatusTone === 'warning'}
+        // 没装、没用过 Clash 的用户不显示这个图标；要用时在“代理中心 → 本地代理”里打开
+        onProxyActionClick={mihomoRunning || mihomoUsed ? handleOpenMihomo : undefined}
       />
 
         {/* 底部导航项（指纹审计、系统设置） */}
