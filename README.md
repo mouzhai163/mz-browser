@@ -7,7 +7,7 @@
     <img alt="Desktop Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-f59e0b?style=flat-square&labelColor=0f172a" />
     <img alt="UI React 19" src="https://img.shields.io/badge/ui-React%2019-60a5fa?style=flat-square&labelColor=0f172a" />
     <img alt="Runtime Rust 2024" src="https://img.shields.io/badge/runtime-Rust%202024-f97316?style=flat-square&labelColor=0f172a" />
-    <img alt="Kernels" src="https://img.shields.io/badge/kernels-Chromium%20155--157%20%7C%20Firefox%20158-34d399?style=flat-square&labelColor=0f172a" />
+    <img alt="Kernels" src="https://img.shields.io/badge/kernels-Chromium%20155--159%20%7C%20Firefox%20158-34d399?style=flat-square&labelColor=0f172a" />
   </p>
   <p>
     <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
@@ -45,7 +45,7 @@ Data stays on your machine by default. There are no user accounts, no cloud serv
 
 | Kernel | Versions | Platform |
 | --- | --- | --- |
-| Chromium (customized) | 155, 156, 157 | Windows x64 |
+| Chromium (customized) | 155, 156, 157, 158, 159 | Windows x64 |
 | Firefox (based on Camoufox) | 158 | Windows x64 |
 
 Kernels are downloaded on demand from the Releases of [browser-kernel](https://github.com/mouzhai163/browser-kernel) and verified. New versions are announced under Settings → Browser & Automation → Browser Kernels and installed manually.
@@ -107,7 +107,7 @@ Running an RPA task requires page actions and every bound environment to be auth
 **Setup**
 
 1. Open the **API & AI** page and turn the HTTP API on. The default port is `37110`, bound to `127.0.0.1` only.
-2. Turn on the tiers you need (see the table below) and authorize the environments that may be used.
+2. Turn on the tiers you need (see the table below) and authorize the environments that may be used. Environments created through the API are authorized automatically (you can untick them on the page); deleting one through the API removes its authorization.
 3. (Optional) Tick **Start the HTTP API automatically when the app starts**, so the API is available every time the app opens.
 4. Copy the access token. You can rotate it on the page; the old token stops working immediately.
 
@@ -275,7 +275,7 @@ This software is intended for lawful purposes such as privacy protection, multi-
 
 MZ指纹浏览器 is a derivative of [Simprint](https://github.com/Simprint/simprint) by the Simprint team and is maintained independently. The kernel patches likewise come from [simprint-browser-kernel](https://github.com/Simprint/simprint-browser-kernel). Thanks to the original project for open-sourcing it.
 
-Main changes: Chromium 155–157 kernels with hardened fingerprints, a Firefox kernel, WebRTC over SOCKS5, default browser support, removal of users/teams/workspaces/login/quotas, a rebuilt RPA module, an HTTP API with tiered permissions, page actions and RPA tools, and a new name and icon.
+Main changes: Chromium 155–159 kernels with hardened fingerprints, a Firefox kernel, WebRTC over SOCKS5, default browser support, removal of users/teams/workspaces/login/quotas, a rebuilt RPA module, an HTTP API with tiered permissions, page actions and RPA tools, and a new name and icon.
 
 The original project's name and trademarks are not part of this project.
 

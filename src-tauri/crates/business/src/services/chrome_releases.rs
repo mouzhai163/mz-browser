@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn the_shipped_kernel_majors_are_covered() {
-        for major in [155, 156, 157] {
+        for major in [155, 156, 157, 158, 159] {
             assert!(releases().contains_key(&major), "no real releases listed for {major}");
         }
     }
